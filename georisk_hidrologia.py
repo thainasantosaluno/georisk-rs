@@ -1321,6 +1321,25 @@ _DRENAGEM_ORDINAL = {
 # Mínimo de amostras por estação para ela entrar no agrupamento.
 MINIMO_AMOSTRAS_AGRUPADO = 100
 
+# Teto da desatenuação, caso ela algum dia apareça. Medido hoje: 1,0.
+#
+# A HIPÓTESE QUE FOI REJEITADA — e por que o medidor continua aqui
+# -----------------------------------------------------------------
+# Condicionando no ALVO (amostras onde a subida real foi grande), a inclinação
+# real~previsto dá 4,0, e isso parece prova de que o modelo subestima por um
+# fator 4. É artefato: escolher as amostras pelo valor do alvo seleciona
+# justamente as subidas grandes e infla a inclinação por construção.
+#
+# Condicionando no PREVISTO — que é a única informação disponível na hora da
+# decisão — a inclinação é ≤1,0 em 201 mil amostras fora do treino. Ou seja:
+# quando o modelo diz "sobe", o real NÃO é sistematicamente maior. Não há
+# atenuação a desfazer, e multiplicar por 4 só criaria alarme falso.
+#
+# O medidor fica porque é a guarda contra essa tentação: ele é calculado fora
+# da amostra a cada treino e, enquanto devolver 1,0, declara explicitamente
+# que a correção não se justifica.
+LIMITE_FATOR_SUBIDA = 4.0
+
 
 @dataclass
 class ModeloAgrupado:
@@ -1333,10 +1352,16 @@ class ModeloAgrupado:
     n_amostras: int
     n_estacoes: int
     horizonte_horas: float
+    fator_subida: float = 1.0     # desatenuação, medida fora da amostra
+    n_fator: int = 0
 
     def prever_delta_relativo(self, x: np.ndarray) -> float:
         x_pad = np.concatenate([[1.0], (x - self.media) / self.desvio])
-        return float(x_pad @ self.beta)
+        delta = float(x_pad @ self.beta)
+        # O fator só corrige a subida; inflar a vazante produziria recuo
+        # fantasma. Hoje ele vale 1,0 — ver `fator_subida` sobre por que a
+        # hipótese de atenuação foi REJEITADA e o medidor ficou de pé.
+        return delta * self.fator_subida if delta > 0 else delta
 
 
 def _amostras_da_estacao(
@@ -1377,6 +1402,38 @@ def _amostras_da_estacao(
         cn, carac = None, None
 
     d["cn"] = cn if cn is not None else CN_PADRAO
+
+    # --- PRIMEIRA CHUVA, SOLO E ABSTRAÇÃO INICIAL
+    #
+    # Até aqui o modelo agrupado via só chuva BRUTA (p24h/p48h/p72h) e o CN
+    # como coluna constante por estação — constante não informa variação no
+    # tempo, então o ajuste não tinha como saber se aqueles 60 mm caíram em
+    # solo seco ou em solo já encharcado. É a diferença entre a chuva ser
+    # absorvida e a chuva escorrer inteira, e era a lacuna que fazia o evento
+    # de 04/11 (a primeira chuva da sequência, 49 a 71 mm) ser projetado com
+    # 0 a 1 % da subida real, enquanto 20/11 e 24/11, com MENOS chuva sobre
+    # solo já úmido, chegavam a 47 e 64 %.
+    #
+    # Pe = (P − Ia)² / (P − Ia + S),  Ia = 0,2·S,  S = 25400/CN − 254
+    #
+    # Ia é literalmente "o quanto tem que chover antes de escorrer": com CN 73
+    # são 19 mm que o solo seco engole sem gerar praticamente nada. E o CN
+    # usado não é fixo — ele caminha de cn_seco a cn_saturado conforme o API,
+    # que é a memória da chuva recente. Assim a MESMA chuva rende escoamento
+    # diferente conforme o estado do solo, que é o mecanismo real.
+    api = indice_encharcamento(serie["chuva_mm"])
+    cn_efetivo = float(cn) if cn is not None else CN_PADRAO
+    d["pe_mm"] = _serie_chuva_efetiva(acumulados, cn_efetivo, api)
+    d["encharcamento"] = api
+    d["saturacao"] = _saturacao_de(api)
+    # Escoamento é não-linear na chuva: o termo quadrático deixa o ajuste
+    # linear representar a curvatura acima da abstração inicial.
+    d["pe_mm2"] = d["pe_mm"] ** 2
+    # Interação: a mesma lâmina efetiva sobe mais sobre solo saturado, porque
+    # aí ela escoa em vez de infiltrar. Sem o produto, o ajuste teria de
+    # escolher um único ganho chuva→cota válido seco e molhado.
+    d["pe_x_saturacao"] = d["pe_mm"] * d["saturacao"]
+
     if carac:
         d["dens_drenagem"] = _DRENAGEM_ORDINAL.get(
             carac["geomorfologia"]["densidade_dominante"], 3
@@ -1396,6 +1453,12 @@ def _amostras_da_estacao(
         d["log_area"] = np.log10(max(carac.get("area_km2", 1.0), 1.0))
     else:
         d["log_area"] = 3.0
+
+    # A mesma lâmina efetiva responde diferente conforme o que a estação
+    # drena: numa cabeceira de 1.120 km² ela sobe rápido e muito, numa foz de
+    # 25.900 km² ela se dilui e atrasa. É o produto que permite um ajuste
+    # único servir às duas, em vez de um ganho médio que não serve a nenhuma.
+    d["pe_x_logarea"] = d["pe_mm"] / d["log_area"]
 
     d["_alvo"] = d["h_rel"].shift(-passos_adiante) - d["h_rel"]
     d["_estacao"] = estacao["id"]
@@ -1502,7 +1565,14 @@ def treinar_modelo_agrupado(
         return beta, media, desvio
 
     # --- Validação: cada estação, uma vez, fora do treino
+    #
+    # O MESMO laço mede o fator de desatenuação. Isto é deliberado: o fator
+    # precisa ser estimado em dado que o ajuste não viu, senão ele absorve o
+    # próprio resíduo do treino e a correção vira circular. Aqui cada parcela
+    # vem de uma estação que estava fora do treino daquela rodada.
     erro_modelo = erro_persistencia = 0.0
+    soma_pred_real = soma_pred2 = 0.0
+    n_fator = 0
     for alvo_id in dados["_estacao"].unique():
         treino = dados[dados["_estacao"] != alvo_id]
         teste = dados[dados["_estacao"] == alvo_id]
@@ -1517,9 +1587,24 @@ def treinar_modelo_agrupado(
         erro_modelo += float(((yv - previsto) ** 2).sum())
         erro_persistencia += float((yv ** 2).sum())
 
+        # Inclinação de real ~ previsto, restrita ao que o modelo aponta como
+        # subida. É a razão pela qual a projeção chegava a um oitavo do real.
+        sobe = previsto > 0
+        if sobe.any():
+            soma_pred_real += float(np.dot(previsto[sobe], yv[sobe]))
+            soma_pred2 += float(np.dot(previsto[sobe], previsto[sobe]))
+            n_fator += int(sobe.sum())
+
     ganho = (
         1.0 - erro_modelo / erro_persistencia if erro_persistencia > 0 else 0.0
     )
+
+    # Fator só entra com amostra suficiente, e limitado: a inclinação medida
+    # tem incerteza e extrapolar sem teto transformaria qualquer chuvisco em
+    # alarme. Abaixo de 1,0 não se corrige nada — não há o que desinflar.
+    fator = 1.0
+    if n_fator >= MINIMO_AMOSTRAS_AGRUPADO and soma_pred2 > 0:
+        fator = float(np.clip(soma_pred_real / soma_pred2, 1.0, LIMITE_FATOR_SUBIDA))
 
     beta, media, desvio = ajustar(X_todos, y_todos)
     return ModeloAgrupado(
@@ -1528,6 +1613,8 @@ def treinar_modelo_agrupado(
         n_amostras=len(dados),
         n_estacoes=dados["_estacao"].nunique(),
         horizonte_horas=horizonte_horas,
+        fator_subida=round(fator, 3),
+        n_fator=n_fator,
     )
 
 
@@ -2176,8 +2263,28 @@ def estimar_tempo_e_impacto_inundacao(
         # estações e mede na que sobrou. Para uma estação cuja chuva local não
         # explica o nível (r=0,08 em Passo Carreiro), isso é exatamente o caso
         # de uso — o agrupado aprende o comportamento de bacias parecidas.
+        # HORIZONTE ATÉ DEPOIS DA ÁGUA CHEGAR
+        #
+        # Os fatores eram (0,25; 0,5; 1,0), e isso tinha duas consequências
+        # medidas, ambas ruins.
+        #
+        # Primeira, física: a janela terminava em 1,0·Tc, isto é, no instante
+        # em que a água que já caiu COMEÇA a chegar. O pico chega em Tc ou
+        # depois, então a janela estruturalmente não podia mostrá-lo — e o
+        # pico é a pergunta ("quanto vai subir").
+        #
+        # Segunda, estatística: com Tc de 12 h aqueles fatores dão 3, 6 e 12 h,
+        # e o ganho deixa-uma-estação-de-fora do agrupado nesses horizontes é
+        # −0,13, −0,15 e −0,07. O portão rejeitava corretamente um modelo que
+        # perde da persistência, e a projeção caía no modelo por estação. Em
+        # 24 h o ganho é +0,16 e em 48 h +0,09: é adiante que a informação de
+        # chuva paga, porque aí a água teve tempo de percorrer a bacia.
+        #
+        # Não é coincidência que os dois problemas tenham a mesma correção:
+        # prever a 6 h o efeito de chuva com 12 h de viagem é pedir ao modelo
+        # algo que a bacia ainda não fez.
         horizontes = [
-            max(1.0, (tempo.tc_horas or 6.0) * f) for f in (0.25, 0.5, 1.0)
+            max(1.0, (tempo.tc_horas or 6.0) * f) for f in (0.5, 1.0, 1.5, 2.0)
         ]
         pontos_agrupado = []
         ganho_agrupado = None

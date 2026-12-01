@@ -1287,6 +1287,120 @@ Isto não invalida a coleta nem a camada geoespacial, que são dado medido. Inva
 a pretensão de "quanto vai subir" com a formulação atual, e indica onde trabalhar:
 o termo de tendência vence a seleção e ele só conhece o passado da régua.
 
+### A correção: três causas, uma delas minha
+
+A seção acima mediu 11 % de captura e concluiu que a construção não corroborava
+o real. Investigando as causas, **duas eram do modelo e uma era do teste**.
+
+#### Causa 0 — o teste travava o modelo antes da chuva cair
+
+O erro era meu. Travei o modelo às 00:00 do dia do evento supondo que a chuva já
+tinha caído. Não tinha: **0,0 a 5,6 mm nas 24 h anteriores**. A chuva veio depois.
+Eu pedia ao modelo que previsse subida causada por chuva inexistente — isso não é
+um modelo chuva-nível, é previsão meteorológica, que o sistema não tem e não
+declara ter.
+
+Travando no último instante calmo **antes** da subida, com a chuva já no solo —
+que é a janela operacional real —, a captura vai de 11 % para **29 %** sem
+alterar uma linha de código.
+
+Registro isto porque o número publicado antes (11 %) estava medindo a coisa
+errada, e a conclusão derivada dele era mais pessimista que o devido.
+
+#### Causa 1 — o modelo que roda não via o solo
+
+O modelo agrupado usava **chuva bruta** (`p24h`, `p48h`, `p72h`) e o CN como
+coluna **constante por estação**. Constante não informa variação no tempo: o
+ajuste não tinha como saber se aqueles 60 mm caíram em solo seco ou já
+encharcado — a diferença entre a chuva ser absorvida e a chuva escorrer inteira.
+
+A assinatura disto estava nos dados: **04/11, a primeira chuva da sequência, teve
+a MAIOR lâmina (49 a 71 mm) e a PIOR captura (0 a 1 %)**; 20/11 e 24/11, com
+menos chuva sobre solo já úmido, chegaram a 47 e 64 %.
+
+A maquinaria já existia em `_serie_chuva_efetiva`, só não estava ligada:
+
+    S  = 25400/CN − 254        retenção potencial
+    Ia = 0,2 · S               abstração inicial
+    Pe = (P − Ia)² / (P − Ia + S)
+
+`Ia` é literalmente *quanto tem que chover antes de escorrer* — com CN 73, são
+19 mm que o solo seco engole sem gerar quase nada. E o CN não é fixo: caminha de
+`cn_seco` a `cn_saturado` conforme o API, a memória da chuva recente. Entraram
+`pe_mm`, `pe_mm2`, `encharcamento`, `saturacao`, `pe_x_saturacao` e `pe_x_logarea`.
+
+Resultado: **ganho deixa-uma-estação-de-fora de +0,079 para +0,160 — dobrou.**
+
+#### Causa 2 — a janela terminava quando a água começava a chegar
+
+Os horizontes eram `Tc × (0,25; 0,5; 1,0)`. O último termina em **1,0·Tc**, ou
+seja, no instante em que a água que já caiu *começa* a chegar. O pico chega em Tc
+**ou depois** — a janela estruturalmente não podia mostrá-lo, e o pico é a
+pergunta.
+
+O dado confirma por outro lado. Ganho do agrupado por horizonte:
+
+| Horizonte | 3 h | 6 h | 12 h | **24 h** | 48 h |
+|---|---|---|---|---|---|
+| Ganho | −0,13 | −0,15 | −0,07 | **+0,16** | +0,09 |
+
+Com Tc de 12 h, aqueles fatores davam 3, 6 e 12 h — os três horizontes onde o
+agrupado perde da persistência. O portão o rejeitava **corretamente**, e a
+projeção caía no modelo por estação. É adiante que a informação de chuva paga,
+porque aí a água teve tempo de percorrer a bacia.
+
+Os dois problemas têm a mesma correção, e não por acaso: prever a 6 h o efeito de
+uma chuva com 12 h de viagem é pedir à bacia algo que ela ainda não fez. Fatores
+passaram a `(0,5; 1,0; 1,5; 2,0)`.
+
+#### O acumulado das três
+
+| Etapa | Captura | Erro médio |
+|---|---|---|
+| Como estava | 11 % | −453 cm |
+| Teste na janela certa | 29 % | −319 cm |
+| + solo e abstração inicial | 30 % | −316 cm |
+| + horizonte além do Tc | **33 %** | **−297 cm** |
+
+Por evento: 20/11 a 58 %, 24/11 a 32 %, **04/11 ainda a 4 %**. Bom Retiro do Sul
+em 20/11 foi de 17 % para 56 %; Santa Tereza em 04/11 de 0 % para 14 %. O
+agrupado passou a assumir 19 das 41 projeções, contra poucas antes.
+
+#### O que continua errado
+
+**33 % não é "chegando perto do real".** O modelo entrega um terço da subida e
+segue subestimando em ~300 cm. Para decisão isso é um piso, não um número de
+operação.
+
+E **04/11 segue em 4 %** — a primeira chuva sobre solo seco continua a ser o caso
+que falha, mesmo com abstração inicial e saturação explícitas. Os preditores de
+solo melhoraram a generalização do modelo (ganho dobrado) sem resolver aquele
+evento, o que indica que o que falta ali não é a formulação do escoamento.
+
+#### Uma hipótese que testei e rejeitei
+
+Diagnostiquei "atenuação por desbalanceamento": 98,4 % das amostras têm ΔH≈0, o
+mínimo de erro quadrático encolhe a saída, e a inclinação real~previsto nas
+subidas grandes é 4,0 — real é 4× o previsto.
+
+**Era artefato.** Aquela inclinação condiciona no ALVO, o que seleciona as subidas
+grandes e infla a inclinação por construção. Condicionando no PREVISTO, que é a
+única informação disponível na hora da decisão, a inclinação é ≤1,0 em 201 mil
+amostras fora do treino: quando o modelo diz "sobe", o real não é
+sistematicamente maior. Não havia atenuação a desfazer, e multiplicar por 4 só
+produziria alarme falso.
+
+O medidor (`fator_subida`) ficou no código, calculado fora da amostra a cada
+treino, justamente como guarda contra essa tentação: enquanto devolver 1,0, ele
+declara que a correção não se justifica.
+
+#### Não reverificável: a cheia de 22/09
+
+A série do SACE no banco hoje começa em 01/11 — o dado de setembro não está mais
+disponível para aquelas estações. **A tabela de 22/09 não foi reconfirmada contra
+esta versão do modelo**, e fica registrada como medida à época, não como medida
+atual.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a
