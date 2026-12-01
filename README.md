@@ -1401,6 +1401,74 @@ disponível para aquelas estações. **A tabela de 22/09 não foi reconfirmada c
 esta versão do modelo**, e fica registrada como medida à época, não como medida
 atual.
 
+### A projeção estava parada há 5 dias, e nada ficou vermelho
+
+Ao rodar o sistema inteiro para conferir, `dados/projecao.csv` estava datado de
+**26/11 03:17 UTC** — cinco dias — com 18 linhas, todas sem projeção. As coletas
+seguiam rodando e commitando normalmente.
+
+#### O portão exigia um minuto que o agendador nunca entrega
+
+A rodada pesada (calibrar + projetar) era decidida por `H%3==0 && M<15`: uma
+janela de 15 minutos a cada 3 horas. Com cron de 15 min pareceria razoável. Mas
+este README já documenta, medido neste repositório, que **o cron do GitHub
+entrega ~1 h em minutos arbitrários** sob carga. Os minutos das rodadas reais:
+
+    19:52  12:24  10:33  01:29  19:10  10:59  02:25
+
+Nenhuma pesada. O passo de projetar não falhava — **nunca era alcançado**. E com
+`continue-on-error: true` nos dois passos pesados, não havia nada vermelho para
+avisar.
+
+O portão agora olha a **idade do próprio resultado**: se a projeção versionada
+tem mais de 3 h, a rodada é pesada. Isso é robusto a atraso e a jitter — se o
+agendador atrasar, a idade cresce e a próxima rodada que chegar assume.
+
+#### A leitura da idade tinha uma armadilha
+
+A verificação lê `calculado_em` do CSV. Lendo a **primeira linha**, a idade dava
+4 meses num arquivo recém-gravado: estação que falha cai no registro em cache e
+conserva o carimbo antigo, e a ordenação de `atualizar_projecoes` é "mais
+desatualizado primeiro", o que põe exatamente essas no topo. Passou a usar o
+carimbo **mais recente**, e a exigir que ao menos metade das linhas tenha sido
+regravada. Medido em 01/12: 348 estações, 338 regravadas na hora.
+
+#### Os tempos
+
+A rodada pesada não cabia em `timeout-minutes: 25` — coleta com arquivo ~8 min,
+calibração alguns, projeção 11+ min a ~1,2 s por estação. Como projetar era o
+último passo, era sempre ele que morria. Job a 60 min, e cada passo pesado com
+teto próprio (calibrar 12, projetar 30) para que um não consuma o do outro.
+
+A projeção também passou a rodar com `python -u`. Rodando-a à mão com a saída em
+pipe, o processo foi morto pelo tempo com o buffer cheio e **o log saiu vazio** —
+nem a primeira linha. Sem `-u`, o diagnóstico do próprio passo se perde.
+
+#### E um passo que falha de propósito
+
+`continue-on-error` existe por bom motivo: uma fonte corrompida não pode impedir
+o commit do dado coletado. O preço foi silêncio. Agora há um passo final, **depois
+do commit**, que falha se a rodada pesada não entregou projeção utilizável.
+Vermelho ali significa "o dado entrou, a projeção não" — precisamente o que
+passou cinco dias despercebido.
+
+### 42 municípios gravados com `</strong>`
+
+Na mesma varredura: o painel exibia "Encantado</strong>", "Estrela</strong>" na
+lista de estações. Quando o SACE migrou de servidor a marcação mudou, e a regex
+que lê rio e município passou a capturar o fechamento junto. O `<strong>` de
+abertura era interpretado e sumia; o fechamento aparecia literal, porque rótulo
+de botão é texto.
+
+A limpeza entrou em `_texto_padrao`, **não na regex**: ali vale para todo campo
+de texto de toda fonte, inclusive a próxima marcação que mudar sem aviso.
+Corrigir só a regex consertaria estes 42 e deixaria a armadilha armada. 42
+registros já gravados foram limpos no banco; verificado no painel: zero tags.
+
+É a terceira vez neste projeto que uma fonte muda sem erro e sem aviso. A defesa
+que funciona não é consertar o caso — é mover a guarda para onde ela cobre a
+classe inteira.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a

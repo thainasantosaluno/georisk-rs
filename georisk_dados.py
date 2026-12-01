@@ -1246,9 +1246,24 @@ def _data_padrao(valor) -> str | None:
 
 
 def _texto_padrao(valor) -> str | None:
+    """Normaliza um campo de texto de QUALQUER fonte.
+
+    TIRA MARCAÇÃO HTML, e isto não é zelo decorativo. Quando o SACE migrou de
+    servidor a marcação mudou, e a regex que lê rio e município passou a
+    capturar o fechamento junto: 42 estações ficaram gravadas como
+    "Encantado</strong>", "Estrela</strong>". O painel mostrava isso ao usuário
+    na lista de estações, porque o rótulo do botão é texto e a tag aparecia
+    literal — enquanto o `<strong>` de abertura era interpretado e sumia.
+
+    A limpeza fica AQUI, e não na regex, de propósito: aqui ela vale para todo
+    campo de texto de toda fonte, inclusive a próxima marcação que mudar sem
+    aviso. Corrigir só a regex consertaria estes 42 e deixaria a armadilha
+    armada para o resto.
+    """
     if valor is None:
         return None
-    texto = re.sub(r"\s+", " ", str(valor)).strip(" -\t")
+    texto = re.sub(r"<[^>]*>", " ", str(valor))
+    texto = re.sub(r"\s+", " ", texto).strip(" -\t")
     if not texto or texto.lower() in {"nan", "none", "null"}:
         return None
     return texto

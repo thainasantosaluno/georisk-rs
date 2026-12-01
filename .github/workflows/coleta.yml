@@ -39,7 +39,12 @@ concurrency:
 jobs:
   coletar:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 25 min nao cabia a rodada pesada: a coleta COM arquivo leva ~8 min, a
+    # calibracao alguns, e projetar as estacoes analisaveis passa de 11 min
+    # (~1,2 s cada). Somado, estourava o job -- e como projetar era o ultimo
+    # passo, era sempre ele que morria. Cada passo pesado ganhou teto proprio
+    # abaixo, para que um nao consuma o orcamento do outro.
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
@@ -56,9 +61,55 @@ jobs:
 
       - name: Definir o peso da rodada
         id: peso
+        # O PORTAO OLHA O TEMPO DECORRIDO, NAO O MINUTO DO RELOGIO
+        #
+        # Isto era `H%3==0 && M<15`: uma janela de 15 minutos a cada 3 horas.
+        # Parece razoavel com cron de 15 min, e na pratica nunca acerta.
+        # O proprio cron deste repositorio e documentado como entregando ~1 h
+        # em minutos arbitrarios sob carga, e os minutos das rodadas reais
+        # mostram o resultado: 19:52, 12:24, 10:33, 01:29, 19:10, 10:59,
+        # 02:25 -- NENHUMA pesada. Projetar e calibrar deixaram de rodar por
+        # 5 dias sem um unico erro, porque o passo simplesmente nunca era
+        # alcancado. Com `continue-on-error` nos dois, nada ficou vermelho.
+        #
+        # A condicao agora e a idade do proprio resultado: se a projecao
+        # versionada tem mais de 3 h, a rodada e pesada. Isso e robusto a
+        # atraso e a jitter do agendador -- se o cron atrasar, a idade cresce
+        # e a proxima rodada que chegar assume o trabalho.
+        #
+        # Le `calculado_em` do CSV versionado, nao o git log: o checkout vem
+        # com profundidade 1 e nao tem historico de caminho para consultar.
         run: |
-          H=$(date -u +%H); M=$(date -u +%M)
-          if [ $((10#$H % 3)) -eq 0 ] && [ $((10#$M)) -lt 15 ]; then
+          IDADE=$(python - <<'PY'
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import csv, sys
+          p = Path("dados/projecao.csv")
+          if not p.exists():
+              print(999); sys.exit()
+          try:
+              with p.open(encoding="utf-8") as f:
+                  linhas = list(csv.DictReader(f))
+              # MAIS RECENTE, nao a primeira linha. Estacao que falha cai no
+              # registro em cache e conserva o carimbo antigo; e a ordenacao
+              # de `atualizar_projecoes` e "mais desatualizado primeiro", o
+              # que joga exatamente essas para o topo. Lendo linhas[0] a
+              # idade media aqui apareceu como 4 MESES com 338 de 348 linhas
+              # gravadas na hora -- e o portao decidiria pelo pior caso.
+              carimbos = sorted(
+                  (r.get("calculado_em") or "").strip()[:19] for r in linhas
+              )
+              t = datetime.strptime(carimbos[-1], "%Y-%m-%d %H:%M:%S")
+              print(round((datetime.now(timezone.utc).replace(tzinfo=None) - t).total_seconds() / 3600, 2))
+          except Exception:
+              print(999)
+          PY
+          )
+          echo "Projecao versionada tem $IDADE h."
+          if [ "${{ inputs.publicar }}" = "true" ]; then
+            echo "pesado=true" >> $GITHUB_OUTPUT
+            echo "Rodada PESADA: acionada a mao."
+          elif python -c "import sys; sys.exit(0 if float('$IDADE') >= 3 else 1)"; then
             echo "pesado=true" >> $GITHUB_OUTPUT
             echo "Rodada PESADA: coleta + arquivo + calibracao + projecao."
           else
@@ -90,6 +141,7 @@ jobs:
         # mais firme o numero que o painel mostra. Estacao que passa a acertar
         # entra na lista de decisao sem ninguem mexer em nada.
         continue-on-error: true
+        timeout-minutes: 12
         if: steps.peso.outputs.pesado == 'true'
         run: python georisk_hidrologia.py --calibrar
 
@@ -100,8 +152,12 @@ jobs:
         # depois do fato: dá para conferir o que o sistema previa às 09h UTC
         # contra o que o rio fez de verdade.
         continue-on-error: true
+        timeout-minutes: 30
         if: steps.peso.outputs.pesado == 'true'
-        run: python georisk_hidrologia.py --projetar --exportar dados/projecao.csv
+        # -u obrigatorio: com a saida em pipe o Python bufferiza, e se o passo
+        # for morto por tempo o log sai VAZIO -- foi exatamente o que
+        # aconteceu ao rodar isto na mao, sem uma linha de diagnostico.
+        run: python -u georisk_hidrologia.py --projetar --exportar dados/projecao.csv
 
       - name: Gerar os JSON publicos (camada de publicacao)
         # DORMENTE POR PADRAO. A camada existe e e testada, mas o site nao esta
@@ -137,3 +193,72 @@ jobs:
               sleep $((tentativa * 5))
             done
           fi
+
+      - name: Conferir se a rodada pesada entregou projecao
+        # EXISTE PARA QUE A FALHA APAREÇA.
+        #
+        # Projetar e calibrar tem `continue-on-error: true` de proposito: uma
+        # fonte com CSV corrompido nao pode impedir o commit do dado coletado.
+        # O preco disso foi silencio total -- a projecao ficou 5 dias parada
+        # sem um unico run vermelho, porque o passo nem era alcancado e, quando
+        # era, o erro era engolido.
+        #
+        # Este passo roda DEPOIS do commit, para nunca custar o dado, e falha
+        # se a rodada pesada nao produziu projecao utilizavel. Vermelho aqui
+        # significa "o dado entrou, a projecao nao" -- que e precisamente a
+        # situacao que passou despercebida.
+        if: steps.peso.outputs.pesado == 'true'
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          from pathlib import Path
+          import csv, sys
+
+          p = Path("dados/projecao.csv")
+          if not p.exists():
+              sys.exit("FALHOU: dados/projecao.csv nao existe depois de uma rodada pesada.")
+
+          with p.open(encoding="utf-8") as f:
+              linhas = list(csv.DictReader(f))
+
+          if not linhas:
+              sys.exit("FALHOU: dados/projecao.csv saiu vazio.")
+
+          # MAIS RECENTE, nao a primeira linha -- ver a nota no passo do peso:
+          # estacao que falha conserva o carimbo em cache e a ordenacao a poe
+          # no topo, o que daria vermelho falso numa rodada boa.
+          carimbos = sorted(
+              (r.get("calculado_em") or "").strip()[:19] for r in linhas
+          )
+          try:
+              idade_h = (
+                  datetime.now(timezone.utc).replace(tzinfo=None)
+                  - datetime.strptime(carimbos[-1], "%Y-%m-%d %H:%M:%S")
+              ).total_seconds() / 3600
+          except Exception:
+              sys.exit(f"FALHOU: calculado_em ilegivel ({carimbos[-1]!r}).")
+
+          com_projecao = sum(
+              1 for r in linhas if (r.get("pico_projetado_cm") or "").strip()
+          )
+          frescas = sum(1 for c in carimbos if c >= carimbos[-1][:10])
+          print(f"{len(linhas)} estacoes no CSV, {com_projecao} com pico projetado, "
+                f"{frescas} regravadas hoje, idade {idade_h:.1f} h")
+
+          # Fuso: o CSV grava hora local de quem roda. No runner e UTC, mas uma
+          # gravacao local pode vir deslocada -- por isso a folga de 6 h, que
+          # ainda detecta de sobra o caso real (5 DIAS de atraso).
+          if idade_h > 6:
+              sys.exit(f"FALHOU: projecao com {idade_h:.1f} h -- a rodada pesada "
+                       "nao regravou o CSV (passo morto ou estourado).")
+          if com_projecao == 0:
+              sys.exit(f"FALHOU: {len(linhas)} estacoes e NENHUMA com pico "
+                       "projetado. Fonte muda ou modelo sem dado de entrada.")
+          # Referencia medida em 01/12: 348 estacoes, 338 regravadas na hora.
+          # Exigir metade separa "rodada normal com algumas falhas de fonte"
+          # de "rodada morta no meio", que e o que se quer pegar.
+          if frescas < len(linhas) / 2:
+              sys.exit(f"FALHOU: so {frescas} de {len(linhas)} estacoes foram "
+                       "regravadas -- a rodada morreu no meio.")
+          print("OK: a rodada pesada entregou projecao.")
+          PY

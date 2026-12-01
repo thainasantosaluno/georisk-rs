@@ -2052,6 +2052,36 @@ def estimar_tempo_e_impacto_inundacao(
         )
         candidatos["cota + montante"] = colunas_base + colunas_montante
 
+    # A SELEÇÃO TEM DE SER JULGADA NO HORIZONTE QUE SE QUER PREVER
+    #
+    # Isto era `tc_horas * 0.5`, e o efeito era grave e silencioso: a escolha
+    # do conjunto de preditores era decidida em METADE do tempo de viagem,
+    # onde a chuva que acabou de cair ainda NÃO chegou à estação. Nessa janela
+    # os termos de chuva não têm como ajudar, "somente cota" ganha o teste, e
+    # o conjunto escolhido ali passava a valer para TODOS os horizontes —
+    # inclusive os longos, onde a chuva é precisamente o que informa.
+    #
+    # Medido em 04/11: Bom Retiro do Sul tinha correlação chuva~nível de 0,773
+    # com chuva de área de 14 postos, e a seleção devolvia "somente cota".
+    # Muçum, com 53 postos, devolvia "cota + montante". A chuva estava medida,
+    # a área contribuinte estava montada, e a seleção descartava as duas.
+    #
+    # É a mesma assinatura do portão do modelo agrupado, que rejeitava o
+    # agrupado em 3–12 h (ganho −0,13 a −0,07) e o aprovava em 24 h (+0,16).
+    # Julgar a chuva antes de a água chegar reprova a chuva por construção.
+    #
+    # E AINDA ASSIM O FATOR CONTINUA 0,5 — porque a medição reprovou a
+    # correção. Levando a seleção para 1,5·Tc, a chuva passa a ser escolhida
+    # com muito mais frequência, como a teoria prevê, e o resultado PIORA:
+    # captura de 33 % para 14 % nos mesmos 13 pares de novembro, com 20/11
+    # caindo de 58 % para 14 % (Muçum de 566 para 330 cm projetados, Estrela
+    # de 1.558 para 1.357). A 1,5·Tc o alvo ΔH é muito mais ruidoso e a
+    # seleção passa a premiar conjuntos que casam com o ruído do treino.
+    #
+    # Fica registrado como hipótese testada e REJEITADA: o diagnóstico de que
+    # a seleção julga a chuva cedo demais está certo, mas julgá-la tarde é
+    # pior. Resolver isso exige selecionar POR horizonte em vez de um conjunto
+    # único, e isso não está feito.
     passos_teste = max(
         1, int(round(tempo.tc_horas * 0.5 * PASSOS_POR_HORA))
     )
