@@ -1548,6 +1548,99 @@ buraco já tinha um curativo que funcionava.
 Isso descarta "falta de dado de chuva" como explicação daquele evento e devolve
 a pergunta ao modelo.
 
+## Por que a magnitude não fecha — a medida que explica tudo
+
+Esta é a conclusão central do projeto, e ela não é sobre o modelo.
+
+### O pico É previsível — mas só depois que a chuva cai
+
+Trocando a pergunta. Em vez de "qual o ΔH daqui a N horas", medida sobre 418 mil
+instantes dos quais **98,4 % têm ΔH≈0** — amostra em que o mínimo de erro
+quadrático é prever zero —, extraí **1.193 eventos de subida** em 40 estações e
+perguntei "qual o pico deste evento".
+
+Primeiro achado: a relação é forte **dentro** de cada estação e some ao agrupar.
+
+| | r chuva × pico |
+|---|---|
+| Agrupando as 40 estações | 0,26 |
+| Bom Retiro do Sul | **0,86** |
+| Muçum | **0,76** |
+| Rosário do Sul / Taquari / Estrela | 0,70 / 0,69 / 0,68 |
+
+Cada régua tem geometria de canal própria, então o ganho chuva→pico é dela. Era
+isto que o modelo agrupado destruía — e normalizar pela cota de inundação não
+recupera (r sobe só para 0,29).
+
+Modelo por estação, validado **deixa-um-evento-de-fora**: r = 0,57, MAE 130 cm,
+e nos eventos grandes (≥300 cm) **captura 68 %** contra os 31 % do modelo em
+produção, sem o viés sistemático de subestimar.
+
+### E o resultado desaparece quando o teste fica honesto
+
+Aquele teste usava a chuva de `t_base−24 h` **até o pico** — isto é, incluía
+chuva que cairia depois do instante em que alguém decidiria. É reconstituição,
+não previsão. Fechando a janela no instante da decisão:
+
+| Instante da decisão | r | skill sobre a média da estação |
+|---|---|---|
+| início da subida | 0,114 | **−0,056** |
+| 6 h depois | 0,061 | **−0,070** |
+| 12 h depois | 0,049 | **−0,230** |
+| 24 h depois | 0,341 | **−0,096** |
+
+Skill **negativo em todos**: pior que chutar a subida média daquela estação. Os
+68 % eram inteiramente artefato de ver o futuro.
+
+### A medida que explica a série inteira de fracassos
+
+Quanto da chuva do evento já caiu no instante em que o rio começa a subir?
+
+| Instante | Mediana da chuva já caída | Eventos ≥300 cm |
+|---|---|---|
+| **início da subida** | **12 %** | **12 %** |
+| 6 h depois | 34 % | 28 % |
+| 12 h depois | 59 % | 48 % |
+| 24 h depois | 88 % | 82 % |
+
+**No momento da decisão, 88 % da chuva que vai causar a cheia ainda está no
+céu.** Nenhum modelo chuva-nível prevê isso, porque a informação não existe no
+sistema observado — não é limitação de método, é limitação de informação.
+
+Isto explica, de uma vez, tudo que medimos antes:
+
+- por que a captura trava em 31 % e **todos os erros são negativos**: o modelo
+  só vê 12 % da causa e acerta proporcionalmente;
+- por que esperar não ajuda (11 % → 13 %): esperar traz chuva, mas o rio já
+  subiu junto, e o que falta prever encolhe na mesma medida;
+- por que **04/11 é o pior caso** (3 %): foi a chuva mais concentrada depois do
+  início da subida;
+- por que a grade MERGE não melhorou a precisão: ela cobre o espaço, não o
+  tempo. O buraco não era "onde choveu", era "ainda não choveu".
+
+### O caminho, e ele é o que você propôs
+
+A única saída é **previsão quantitativa de precipitação** acoplada ao modelo
+chuva-nível. Com 12 % da chuva conhecida não há modelo que feche a conta; com
+uma previsão de 24–48 h, a entrada passa a existir.
+
+Verificado que as fontes estão acessíveis e são GRIB2, formato que o projeto já
+lê via rasterio:
+
+| Fonte | Estado |
+|---|---|
+| GFS 0,25° (NOAA) | HTTP 200, 538 MB por arquivo — usar `.idx` e *byte-range* para baixar só o campo APCP |
+| ECMWF aberto 0,25° | HTTP 200, 104 MB |
+
+O desenho seguiria as mesmas regras da grade observada: grandeza separada,
+nunca sobrescreve medição, rotulada como previsão, e com **erro próprio medido**
+— a previsão de chuva tem incerteza grande, e ela tem de viajar junto até o
+usuário, não ser escondida num número único.
+
+E muda o que o sistema promete: deixa de ser "quanto vai subir com o que já
+choveu" e passa a ser "quanto vai subir se a previsão se confirmar", com o
+envelope da previsão embutido.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a
