@@ -84,7 +84,7 @@ SGB_MASTER = (
 # O serviço acima é o mestre nacional; filtramos só as bacias do RS.
 BACIAS_RS_NO_SGB = {"BACIA DO TAQUARI", "BACIA CAI", "BACIA URUGUAI"}
 
-SACE_SHAPES = "https://www.sgb.gov.br/sace/sace_nivel/api/dados/"
+SACE_SHAPES = "https://sace.sgb.gov.br/niveis/api/dados/"
 BACIAS_SACE = {
     "taquari": "Bacia do Taquari-Antas",
     "cai": "Bacia do Rio Caí",

@@ -6,7 +6,7 @@ Este módulo é o único lugar do projeto que fala com a internet e com o banco.
 
 FONTES REAIS (todas verificadas e em HTML/CSV/XML público, sem token):
 
-  1) SACE / SGB-CPRM  ..........  https://www.sgb.gov.br/sace/sace_nivel/
+  1) SACE / SGB-CPRM  ..........  https://sace.sgb.gov.br/niveis/
      - `estacoes_mapa.php?bacia=X` é uma página Leaflet cujo HTML embute os
        marcadores: `L.marker([lat, lon], {icon: <Status>})` + o tooltip
        "codigo - Nome" + o link do relatório. Também embute o array
@@ -65,7 +65,15 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 # -----------------------------------------------------------------------------
 CAMINHO_BANCO = Path(__file__).resolve().parent / "georisk_rs.db"
 
-SACE_BASE = "https://www.sgb.gov.br/sace/sace_nivel/"
+# O SGB migrou o SACE em outubro de 2026. O caminho antigo
+# (www.sgb.gov.br/sace/sace_nivel/) passou a devolver 404 e a serie ficou
+# congelada em 23/10 por 39 dias -- a coleta seguia rodando, "sem erro",
+# porque o 404 era tratado como fonte individual indisponivel.
+#
+# A estrutura interna nao mudou: mesmos L.circleMarker com fillColor, mesmo
+# relatorio.php?apenas_grafico=sim&bacia=..&pm=..&s=..&sr=.. e mesmo
+# api/dados/<bacia>_<pm>_<grandeza>.csv. So o host e a pasta sao outros.
+SACE_BASE = "https://sace.sgb.gov.br/niveis/"
 ANA_BASE = "https://telemetriaws1.ana.gov.br/ServiceANA.asmx/"
 
 # Bacias do RS que o SACE publica. Chave = parâmetro da URL; valor = rótulo.
