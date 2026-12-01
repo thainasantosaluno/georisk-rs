@@ -37,5 +37,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Chuva estimada em grade, para as 520 estacoes sem pluviometro. Incremental
+REM (so as horas que faltam) e tolerante a falha: se o INPE estiver fora, a
+REM coleta principal ja foi gravada acima e nao pode ser derrubada por isto.
+python -X utf8 georisk_grade.py --coletar --horas 48 --limite 48 >> "%LOG%" 2>&1
+if errorlevel 1 echo AVISO: grade MERGE indisponivel nesta rodada>> "%LOG%"
+
 echo OK>> "%LOG%"
 exit /b 0

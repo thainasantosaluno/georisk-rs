@@ -130,6 +130,23 @@ jobs:
             python georisk_dados.py --exportar --sem-arquivo
           fi
 
+      - name: Chuva estimada em grade (MERGE/CPTEC)
+        # A rede de pluviometros e esparsa, e a consequencia nao era "menos
+        # precisao": era conclusao errada. Estacao sem posto tinha a chuva
+        # lida como zero, porque "nao registrar e nao ter chovido" -- regra
+        # correta para um posto que existe. Encantado subiu 600 cm com 0,0 mm
+        # registrados; nao havia falha de leitura, nao ha pluviometro ali.
+        #
+        # 520 estacoes do cadastro nao tem NENHUMA medicao de chuva.
+        #
+        # Roda em toda rodada, nao so na pesada: sao ~83 KB por hora e o
+        # modulo e incremental, busca so as horas que faltam. Chuva perdida
+        # nao se recupera depois -- o produto e publicado com latencia e a
+        # janela de retroalimentacao nao e infinita.
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python -u georisk_grade.py --coletar --horas 48 --limite 48
+
       - name: Medir o acerto das projecoes passadas
         # ANTES de projetar, de proposito: a projecao desta rodada consulta a
         # calibracao para decidir se sustenta decisao, entao a calibracao

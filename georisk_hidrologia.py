@@ -259,7 +259,7 @@ def _carregar_series_alinhadas(
     with _conectar(db_path) as con:
         bruto = pd.read_sql_query(
             "SELECT grandeza, datahora, valor FROM serie "
-            "WHERE id_estacao = ? AND grandeza IN ('cota','chuva') "
+            "WHERE id_estacao = ? AND grandeza IN ('cota','chuva','chuva_grade') "
             "ORDER BY datahora",
             con,
             params=(estacao_id,),
@@ -273,6 +273,29 @@ def _carregar_series_alinhadas(
 
     cota = bruto.loc[bruto["grandeza"] == "cota"].set_index("datahora")["valor"]
     chuva = bruto.loc[bruto["grandeza"] == "chuva"].set_index("datahora")["valor"]
+    serie_grade = (
+        bruto.loc[bruto["grandeza"] == "chuva_grade"].set_index("datahora")["valor"]
+    )
+
+    # ONDE NÃO HÁ PLUVIÔMETRO, A GRADE RESPONDE
+    #
+    # Logo abaixo a chuva ausente vira zero, com a justificativa de que "não
+    # registrar é não ter chovido". Isso vale para um posto que existe e não
+    # acusou nada. Para um ponto SEM posto, produz a conclusão oposta à
+    # realidade: a série inteira vira zeros e o modelo decide que não choveu.
+    #
+    # Foi o que aconteceu em Encantado — subiu 600 cm com "0,0 mm de chuva
+    # local" registrado. Não havia falha de leitura: não há pluviômetro ali.
+    # A grade do MERGE/CPTEC atribui 38,0 mm àquele ponto em 04/11.
+    #
+    # O pluviômetro MANDA: a grade só entra onde a medição não existe, e nunca
+    # se mistura com ela dentro da mesma estação — misturar passo de 15 min
+    # medido com acumulado horário estimado criaria degrau artificial que o
+    # termo de tendência leria como evento.
+    origem_chuva = "pluviômetro"
+    if chuva.empty and not serie_grade.empty:
+        chuva = serie_grade
+        origem_chuva = "grade MERGE/CPTEC (estimativa)"
 
     # Cota de reservatório em metros disfarçada de centímetro.
     if not cota.empty and float(cota.median()) > COTA_MAXIMA_PLAUSIVEL_CM:
@@ -301,17 +324,24 @@ def _carregar_series_alinhadas(
     inicio = min([s.index.min() for s in (cota, chuva) if not s.empty])
     fim = max([s.index.max() for s in (cota, chuva) if not s.empty])
     inicio = max(inicio, fim - timedelta(days=dias))
-    grade = pd.date_range(inicio, fim, freq=f"{PASSO_MINUTOS}min")
+    # `grade_tempo`, nao `grade`: logo acima `grade` ja e a SERIE da grade de
+    # chuva estimada. Reaproveitar o nome funcionava por ordem de atribuicao e
+    # deixava armada uma troca silenciosa de significado no meio da funcao.
+    grade_tempo = pd.date_range(inicio, fim, freq=f"{PASSO_MINUTOS}min")
 
-    df = pd.DataFrame(index=grade)
+    df = pd.DataFrame(index=grade_tempo)
     # Cota: interpola falha curta (sensor pisca), mas não inventa trecho longo.
     df["cota_cm"] = (
-        cota.reindex(cota.index.union(grade)).interpolate(limit=8).reindex(grade)
+        cota.reindex(cota.index.union(grade_tempo))
+        .interpolate(limit=8).reindex(grade_tempo)
         if not cota.empty else np.nan
     )
     # Chuva: ausência de registro é ausência de chuva acumulada no passo.
-    df["chuva_mm"] = chuva.reindex(grade).fillna(0.0) if not chuva.empty else 0.0
+    df["chuva_mm"] = chuva.reindex(grade_tempo).fillna(0.0) if not chuva.empty else 0.0
     df.index.name = "datahora"
+    # Procedência viaja junto com o dado: quem consome precisa poder dizer ao
+    # usuário se aquela chuva foi medida ou estimada.
+    df.attrs["origem_chuva"] = origem_chuva if not chuva.empty else "sem dado"
     return df
 
 
@@ -483,6 +513,31 @@ def chuva_area_contribuinte(
             except sqlite3.OperationalError:
                 pass
     ids = list(dict.fromkeys(ids))      # preserva a ordem e remove repetido
+
+    # SÓ PLUVIÔMETRO ENTRA NA MÉDIA DE ÁREA — a grade fica de fora daqui.
+    #
+    # Não é desconfiança do produto: ele tem r=0,69 contra os postos e serve
+    # bem para dar chuva a quem não tem nenhuma. É que 520 pontos de grade
+    # numa bacia NÃO são 520 observações independentes — são um campo
+    # espacialmente suave amostrado 520 vezes. Entrando na média ponderada,
+    # eles se somam como se fossem postos distintos e afogam a medição real.
+    #
+    # Medido: ao deixar a grade entrar aqui, a captura dos eventos de novembro
+    # caiu de 34 % para 24 %; Estrela em 20/11 foi de 105 % para 0 % e Bom
+    # Retiro de 56 % para 14 % — estações que já tinham pluviômetro bom e
+    # cuja média de área foi diluída. O ganho real da grade (Encantado, sem
+    # posto, de 64 % para 106 %) veio da série PRÓPRIA da estação, não daqui.
+    #
+    # Antes da grade existir, estas estações caíam fora sozinhas, pelo
+    # `chuva_mm.sum() <= 0` logo abaixo. O filtro precisa ser explícito agora
+    # que elas têm valor.
+    with _conectar(db_path) as con:
+        com_posto = {
+            r[0] for r in con.execute(
+                "SELECT DISTINCT id_estacao FROM serie WHERE grandeza = 'chuva'"
+            )
+        }
+    ids = [i for i in ids if i in com_posto]
     if not ids:
         return local, "chuva medida na estação", 1
 

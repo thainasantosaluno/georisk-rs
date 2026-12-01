@@ -1469,6 +1469,85 @@ registros já gravados foram limpos no banco; verificado no painel: zero tags.
 que funciona não é consertar o caso — é mover a guarda para onde ela cobre a
 classe inteira.
 
+## Chuva estimada em grade — MERGE/CPTEC
+
+A rede de pluviômetros é esparsa, e isso não produzia "menos precisão": produzia
+**conclusão errada**. A regra em `_carregar_series_alinhadas` é "ausência de
+registro é ausência de chuva" — correta para um posto que existe e não acusou
+nada, desastrosa para um ponto que não tem posto. A série vira zeros e o modelo
+decide que não choveu. Das 569 estações do cadastro, **355 têm pluviômetro e 214
+não têm**.
+
+O MERGE/CPTEC é o produto operacional do INPE: satélite GPM **calibrado contra a
+rede de pluviômetros brasileira**, grade de ~10 km, GRIB2, horário e diário. Não
+é previsão — é estimativa do que já caiu, o que o põe do lado da observação.
+
+### A armadilha que quase descartou a fonte
+
+Comparando a grade com os postos reais (1.786 pares estação-dia):
+
+| Janela do pluviômetro | r | viés |
+|---|---|---|
+| dia-calendário local | 0,167 | +0,7 mm |
+| **deslocada de −15 h** | **0,712** | **+0,4 mm** |
+
+O MERGE diário acumula **12Z a 12Z**, não meia-noite a meia-noite. Somando
+dia-calendário local, a comparação mede desalinhamento e o produto parece
+imprestável. E −15 h do início do dia local (00:00 BRT = 03:00 UTC) é exatamente
+12Z–12Z: o dado confirmou a convenção documentada sozinho.
+
+Sem esse teste eu teria concluído que a grade não serve e descartado uma fonte
+boa. A conferência ficou no código (`georisk_grade.py --conferir`), medida sobre
+a janela certa: **r = 0,688, viés −2,3 mm/dia, MAE 5,0 mm/dia**, em 2.953 pares e
+297 estações.
+
+### As três regras
+
+1. Grandeza **separada** (`chuva_grade`). Nunca sobrescreve `chuva` medida, e a
+   distinção sobrevive no banco para auditoria.
+2. **O pluviômetro manda.** A grade só entra onde a medição não existe, e nunca
+   se mistura com ela dentro da mesma estação — passo de 15 min medido somado a
+   acumulado horário estimado criaria degrau que o termo de tendência leria
+   como evento.
+3. Estimativa é rotulada como estimativa. A regra "onde a fonte não publica,
+   aparece Sem dado" não é revogada; a grade acrescenta uma camada com
+   procedência e erro próprios.
+
+### E uma quarta regra, que só apareceu ao medir
+
+**A grade não entra na média de área contribuinte.** Ao ligá-la ingenuamente, a
+captura dos eventos de novembro caiu de 34 % para 24 %: Estrela em 20/11 foi de
+105 % para 0 %, Bom Retiro de 56 % para 14 % — estações com pluviômetro bom,
+cuja média de área foi diluída.
+
+A razão é estatística, não desconfiança do produto: **520 pontos de grade numa
+bacia não são 520 observações independentes.** São um campo espacialmente suave
+amostrado 520 vezes, e na média ponderada eles se somam como se fossem postos
+distintos e afogam a medição real. Antes da grade existir, essas estações caíam
+fora sozinhas pelo `chuva_mm.sum() <= 0`; o filtro precisou ficar explícito.
+
+Com a grade restrita à série própria da estação, os 13 pares comuns voltaram a
+valores idênticos aos de antes.
+
+### O que a grade entregou, e o que não entregou
+
+**Entregou cobertura.** Encantado não tem pluviômetro e passou a ser analisável
+em 04/11, evento em que antes nem entrava na conta.
+
+**Não entregou precisão.** A captura dos eventos de novembro ficou onde estava —
+31 % sobre 14 pares contra 34 % sobre 13, diferença que é o par novo entrando
+com 0 %. Encantado em 24/11 foi de 64 % para 65 %.
+
+O motivo é que o mecanismo de **chuva da área contribuinte já compensava** a
+falta do posto local: Encantado recebia a chuva dos vizinhos correlacionados. O
+"0,0 mm local" que aparecia no diagnóstico era a série própria da estação, não a
+chuva que o modelo usava. A grade fecha um buraco real de cobertura, mas o
+buraco já tinha um curativo que funcionava.
+
+**04/11 continua em 3 %**, agora com chuva estimada disponível em toda a bacia.
+Isso descarta "falta de dado de chuva" como explicação daquele evento e devolve
+a pergunta ao modelo.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a
