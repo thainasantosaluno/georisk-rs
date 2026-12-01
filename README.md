@@ -1235,6 +1235,58 @@ contra 2.446 reais.
 ela só conhece o que já passou pela régua. Não é ruído — é a janela em que o
 termo errado vence a seleção.
 
+### As chuvas de novembro/2026 — o teste que contrariou a leitura otimista
+
+Três eventos de chuva de novembro, retrotestados com o mesmo `ate_instante` e a
+mesma função de projeção que roda em produção. O modelo foi travado no início de
+cada chuva, sem enxergar nada depois.
+
+| Evento | Estação | Cota ao travar | Projetado | **Real (pico)** | Erro |
+|---|---|---|---|---|---|
+| 04/11 | Muçum | 137 | 354 | **953** | −599 |
+| 04/11 | Santa Tereza | 316 | 316 | **846** | −530 |
+| 20/11 | Estrela | 1.284 | 1.311 | **1.548** | −237 |
+| 20/11 | Muçum | 179 | 232 | **834** | −602 |
+| 20/11 | Encantado | 66 | 231 | **666** | −435 |
+| 20/11 | Santa Tereza | 275 | 275 | **799** | −524 |
+| 24/11 | Muçum | 525 | 525 | **930** | −405 |
+| 24/11 | Encantado | 374 | 382 | **776** | −394 |
+| 24/11 | Santa Tereza | 508 | 508 | **860** | −352 |
+
+**Todos os nove erros são negativos.** Em quatro casos a projeção é igual à cota
+de partida — o modelo projetou subida zero enquanto o rio subiu de 352 a 530 cm.
+
+#### A fração capturada é de um oitavo
+
+Medida sobre 5 estações e 3 eventos, como razão entre a subida projetada e a
+subida que de fato faltava acontecer:
+
+| Modelo travado | n | Subida real média | Capturado | **Fração** |
+|---|---|---|---|---|
+| No início da chuva | 12 | 564 cm | 81 cm | **11 %** |
+| 12 h depois, já subindo | 13 | 532 cm | 56 cm | **13 %** |
+
+Por evento, travando no início: 17 % em 04/11, 17 % em 20/11, **0 % em 24/11**.
+
+#### Isto corrige a leitura do teste de 22/09
+
+O teste de setembro sugeria uma fronteira limpa — cego antes, preciso durante.
+Novembro mostra que a fronteira não é o início da subida: **esperar 12 h não
+recupera nada** (11 % → 13 %). O acerto de 100 cm em 22/09 não vem de o modelo
+"enxergar durante o evento"; vem de a projeção estar ancorada num nível que já
+tinha subido quase tudo. Medir o erro contra o pico, quando a cota de partida já
+está perto dele, mede a âncora, não a antecipação.
+
+A conclusão honesta: **como estimador de magnitude, a construção não corrobora o
+real.** Ela entrega da ordem de um oitavo da subida. O que se sustenta é o que
+foi validado por outro caminho — a cascata de tempos de viagem, fisicamente
+coerente e aditiva a 7 %, e a direção (subindo ou não). O número de centímetros
+projetado não sustenta decisão sozinho; o prazo de chegada sustenta.
+
+Isto não invalida a coleta nem a camada geoespacial, que são dado medido. Invalida
+a pretensão de "quanto vai subir" com a formulação atual, e indica onde trabalhar:
+o termo de tendência vence a seleção e ele só conhece o passado da régua.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a
