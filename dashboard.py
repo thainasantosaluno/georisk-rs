@@ -19,8 +19,10 @@ Rodar:  streamlit run dashboard.py
 
 from __future__ import annotations
 
+import base64
 import warnings
 from datetime import timedelta
+from pathlib import Path
 
 import folium
 import numpy as np
@@ -46,11 +48,65 @@ st.set_page_config(
     layout="wide",
 )
 
+# -----------------------------------------------------------------------------
+# APARÊNCIA
+# -----------------------------------------------------------------------------
+# Três decisões, todas para tirar peso visual sem esconder informação:
+# aproximar o conteúdo das bordas, enxugar o espaçamento entre blocos e deixar
+# os indicadores sem caixa. O painel é lido durante evento, e cada pixel de
+# moldura é pixel que não é dado.
+#
+# A marca da Unipampa fica fixa no canto inferior direito, fora do fluxo, para
+# não disputar espaço com o conteúdo nem rolar junto.
+def _marca_unipampa() -> str:
+    """Logo em base64 — embutida para o painel não depender de rede."""
+    caminho = Path(__file__).resolve().parent / "assets" / "unipampa.png"
+    try:
+        dados = base64.b64encode(caminho.read_bytes()).decode("ascii")
+    except Exception:
+        return ""
+    return (
+        '<div class="marca-unipampa">'
+        f'<img src="data:image/png;base64,{dados}" alt="Universidade Federal do Pampa">'
+        "</div>"
+    )
+
+
+st.markdown(
+    """
+    <style>
+      .block-container { padding-top: 2.2rem; padding-bottom: 4.5rem;
+                         max-width: 1500px; }
+      h1 { font-size: 1.9rem !important; font-weight: 650 !important;
+           letter-spacing: -0.4px; margin-bottom: .2rem !important; }
+      h2 { font-size: 1.25rem !important; font-weight: 600 !important; }
+      h3 { font-size: 1.05rem !important; }
+      [data-testid="stMetric"] { background: transparent; border: none;
+                                 padding: 0 0 .4rem 0; }
+      [data-testid="stMetricLabel"] { opacity: .70; font-size: .80rem; }
+      [data-testid="stMetricValue"] { font-size: 1.75rem; font-weight: 600; }
+      hr { margin: .9rem 0 !important; opacity: .18; }
+      [data-testid="stDataFrame"] { border-radius: 8px; }
+      .stTabs [data-baseweb="tab"] { font-size: .92rem; padding: .35rem .9rem; }
+
+      .marca-unipampa { position: fixed; right: 18px; bottom: 10px;
+                        z-index: 999; opacity: .55; pointer-events: none;
+                        background: rgba(0,0,0,.35); padding: 5px 9px;
+                        border-radius: 6px; }
+      .marca-unipampa img { height: 26px; display: block; }
+      @media (max-width: 820px) { .marca-unipampa { display: none; } }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("🌊 GeoRisk-RS — Sala de Situação e Monitoramento de Cheias")
 st.caption(
     "Monitoramento fluviométrico e pluviométrico com dado real do SACE/SGB-CPRM "
     "e da telemetria da ANA — nada de valor sintético."
 )
+
+st.markdown(_marca_unipampa(), unsafe_allow_html=True)
 
 MUNICIPIOS_RS_COORDS = {
     "Porto Alegre": [-30.0346, -51.2177],
