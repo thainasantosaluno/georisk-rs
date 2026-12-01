@@ -2181,6 +2181,7 @@ def estimar_tempo_e_impacto_inundacao(
         ]
         pontos_agrupado = []
         ganho_agrupado = None
+        modelo_usado = None
 
         # A bacia oficial da estação passa a delimitar o agrupamento. Só cai no
         # modelo do estado inteiro se a bacia não tiver estações bastante — e
@@ -2206,6 +2207,12 @@ def estimar_tempo_e_impacto_inundacao(
             if not previsto:
                 continue
             ganho_agrupado = modelo_ag.ganho_estacao_nova
+            # Guarda QUAL modelo produziu ponto. `modelo_ag` e a variavel do
+            # laco: se o ultimo horizonte nao tem modelo, ela fica None, e a
+            # mensagem final montada depois do laco estourava com
+            # AttributeError mesmo havendo projecao valida dos horizontes
+            # anteriores.
+            modelo_usado = modelo_ag
             pontos_agrupado.append({
                 "instante": (
                     instante_atual + timedelta(hours=horas)
@@ -2275,8 +2282,8 @@ def estimar_tempo_e_impacto_inundacao(
             resposta["avisos"].append(
                 f"A chuva medida nesta estação não explica o nível dela "
                 f"(r={tempo.correlacao:.2f}), então a projeção vem do MODELO "
-                f"AGRUPADO: treinado com {modelo_ag.n_amostras:,} amostras de "
-                f"{modelo_ag.n_estacoes} estações, com ganho "
+                f"AGRUPADO: treinado com {modelo_usado.n_amostras:,} amostras de "
+                f"{modelo_usado.n_estacoes} estações, com ganho "
                 f"{ganho_agrupado:+.2f} sobre a persistência prevendo estação "
                 f"que nunca viu."
             )
