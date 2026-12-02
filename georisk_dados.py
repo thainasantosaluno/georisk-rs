@@ -1527,9 +1527,32 @@ def sincronizar(
         especifica = "guaiba" not in str(est.get("id", ""))
         return (tem_serie, tem_nivel, tem_cota, especifica)
 
+    # DEDUPLICAR SÓ O QUE TEM O MESMO NOME.
+    #
+    # A proximidade sozinha não basta e estava custando estação real. O SACE
+    # publica pares deliberados — "X" e "X Montante" — que são réguas
+    # DIFERENTES, a montante e a jusante de uma estrutura, e ficam a poucas
+    # dezenas de metros uma da outra:
+    #
+    #   Bom Retiro do Sul Montante .... 79 m da principal  -> era descartada
+    #   Costa do Rio Cadeia Montante .. 69 m da principal  -> era descartada
+    #
+    # Ambas caíam no raio de 200 m e sumiam do banco. Perder a Montante é
+    # perder medição independente justamente onde ela mais serve: a régua
+    # principal de Bom Retiro do Sul está congelada na fonte há 85 h, e a
+    # Montante dela é uma leitura que o sistema não tinha como aproveitar.
+    #
+    # O propósito original da deduplicação continua intacto: unir a MESMA
+    # estação que aparece em duas páginas de bacia — Muçum vinha em `taquari`
+    # e em `guaiba`. Nesse caso o nome é idêntico, então exigir nome igual
+    # mantém o que a regra resolvia e para de comer o que ela não devia.
+    def _mesmo_nome(a: dict, b: dict) -> bool:
+        return _texto_padrao(a.get("nome")) == _texto_padrao(b.get("nome"))
+
     unicas: list[dict] = []
     for cand in sorted(sace, key=_peso, reverse=True):
-        if any(_muito_perto(cand, ja, graus=0.002) for ja in unicas):
+        if any(_muito_perto(cand, ja, graus=0.002) and _mesmo_nome(cand, ja)
+               for ja in unicas):
             continue
         unicas.append(cand)
     if len(unicas) < len(sace):
