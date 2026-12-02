@@ -133,6 +133,10 @@ P72_AMC_UMIDA = 53.0               # mm — acima disso, solo saturado (AMC III)
 # "cota" é, na verdade, cota absoluta de reservatório em metros.
 COTA_MAXIMA_PLAUSIVEL_CM = 5000.0
 
+# Teto fisico por leitura de chuva. Ver a nota em `_sem_pico_impossivel`
+# no coletor: 150 mm num unico passo nao ocorre no RS.
+CHUVA_PASSO_MAXIMA_MM = 150.0
+
 # Regularização da regressão (equivalente ao alpha de uma Ridge).
 LAMBDA_RIDGE = 1.0
 
@@ -315,7 +319,12 @@ def _carregar_series_alinhadas(
     if not cota.empty:
         cota = cota[(cota > -200.0) & (cota <= COTA_MAXIMA_PLAUSIVEL_CM)]
 
-    chuva = chuva[chuva >= 0]
+    # Negativo fora, e pico impossivel tambem. O coletor ja barra na entrada,
+    # mas serie antiga ficou no banco de antes da guarda existir -- e um unico
+    # valor absurdo contamina acumulado, chuva efetiva e projecao. Medido: so
+    # 13 registros em 2,52 milhoes passam de 150 mm, entre eles um 163,0 que
+    # uma estacao repete identico em varios horarios (sensor travado).
+    chuva = chuva[(chuva >= 0) & (chuva <= CHUVA_PASSO_MAXIMA_MM)]
 
     if cota.empty and chuva.empty:
         return pd.DataFrame(columns=["cota_cm", "chuva_mm"])

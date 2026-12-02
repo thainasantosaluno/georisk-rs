@@ -642,6 +642,34 @@ def _chuva_plausivel(serie: pd.DataFrame) -> bool:
     return bool(valores.mean() <= 5.0 and valores.max() <= 300.0)
 
 
+# Teto FISICO por leitura isolada.
+#
+# A guarda acima pega "o arquivo inteiro esta errado" -- media alta sobre a
+# serie toda. Ela NAO pega o pico absurdo isolado: num mes de zeros, um unico
+# valor impossivel nao move a media, e o maximo de 300 mm o deixa passar.
+#
+# Foi o que aconteceu: "Cgh Trabuco Jusante" exibiu 324 mm em 24 h no painel,
+# dos quais 266 mm num UNICO passo -- e esse numero virou o destaque "Maior
+# Chuva 24h" da tela inicial, com a segunda maior da rede em 56 mm.
+#
+# Medido em 2,52 milhoes de registros de chuva: so 13 passam de 150 mm, ou
+# 0,0005%. Sao eles 266,0 / 248,9 / 216,3 e um 163,0 que "Passo Tainhas"
+# repete IDENTICO em varios horarios -- assinatura de sensor travado, nao de
+# chuva. Nenhum registro passa de 300 mm.
+#
+# 150 mm numa unica leitura de 15 min ou de 1 h nao ocorre no RS. O teto
+# descarta o artefato sem tocar em evento real: o segundo maior acumulado de
+# 24 h da rede, no mesmo instante, era 56 mm.
+CHUVA_PASSO_MAXIMA_MM = 150.0
+
+
+def _sem_pico_impossivel(serie: pd.DataFrame) -> pd.DataFrame:
+    """Remove leituras de chuva acima do teto fisico por passo."""
+    if serie.empty or "valor" not in serie:
+        return serie
+    return serie[serie["valor"] <= CHUVA_PASSO_MAXIMA_MM]
+
+
 def _acumulados(serie_chuva: pd.DataFrame) -> dict:
     """Acumulados 1 h / 24 h / 72 h somados da série real de 15 min.
     Conferido contra o valor de 24 h que o próprio SACE publica: bate."""
@@ -657,6 +685,74 @@ def _acumulados(serie_chuva: pd.DataFrame) -> dict:
         f"chuva_{h}h": round(float(d.loc[d["dt"] > fim - timedelta(hours=h), "valor"].sum()), 2)
         for h in (1, 24, 72)
     }
+
+
+def reconciliar_acumulados(db_path: str | None = None) -> int:
+    """Reescreve chuva_1h/24h/72h a partir da SERIE gravada.
+
+    POR QUE PRECISA EXISTIR
+    -----------------------
+    Os acumulados sao campos escalares do cadastro e a serie e outra tabela.
+    Quando as duas discordam, o painel mostra o escalar -- e foi assim que
+    "Cgh Trabuco Jusante" ficou como destaque "Maior Chuva 24h" da tela
+    inicial com 324 mm, enquanto a serie limpa da mesma estacao somava 58 mm
+    nas ultimas 24 h e a segunda maior da rede marcava 56 mm.
+
+    O 324 vinha de uma rodada anterior, calculada antes de o pico impossivel
+    de 266 mm ser barrado, e sobrevivia porque o escalar e carregado adiante
+    quando a leitura nova falha. Barrar o pico na entrada conserta o futuro e
+    nao desfaz o passado.
+
+    Esta funcao fecha isso: onde ha serie, ela MANDA. Mesmo criterio que ja
+    vale para a chuva de area e para o selo de confianca -- o numero exibido
+    tem de ser o numero do dado, nao um residuo.
+    """
+    caminho = db_path or CAMINHO_BANCO
+    corrigidas = 0
+    with sqlite3.connect(caminho, timeout=30) as con:
+        alvos = [r[0] for r in con.execute(
+            "SELECT DISTINCT id_estacao FROM serie WHERE grandeza = 'chuva'")]
+        for eid in alvos:
+            fim = con.execute(
+                "SELECT MAX(datahora) FROM serie "
+                "WHERE id_estacao = ? AND grandeza = 'chuva'", (eid,)
+            ).fetchone()[0]
+            if not fim:
+                continue
+            try:
+                t_fim = datetime.strptime(str(fim)[:19], "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                continue
+            novos = {}
+            for h in (1, 24, 72):
+                corte = (t_fim - timedelta(hours=h)).strftime("%Y-%m-%d %H:%M:%S")
+                soma = con.execute(
+                    "SELECT SUM(valor) FROM serie WHERE id_estacao = ? "
+                    "AND grandeza = 'chuva' AND datahora > ?", (eid, corte)
+                ).fetchone()[0]
+                novos[f"chuva_{h}h"] = round(float(soma), 2) if soma is not None else None
+            atual = con.execute(
+                "SELECT chuva_1h, chuva_24h, chuva_72h FROM estacao WHERE id = ?",
+                (eid,)
+            ).fetchone()
+            if not atual:
+                continue
+            # So reescreve quando diverge de fato, para nao inflar o diff do
+            # snapshot versionado a cada rodada.
+            if any(
+                (a is None) != (b is None)
+                or (a is not None and b is not None and abs(float(a) - float(b)) > 0.05)
+                for a, b in zip(atual, (novos["chuva_1h"], novos["chuva_24h"],
+                                        novos["chuva_72h"]))
+            ):
+                con.execute(
+                    "UPDATE estacao SET chuva_1h = ?, chuva_24h = ?, chuva_72h = ? "
+                    "WHERE id = ?",
+                    (novos["chuva_1h"], novos["chuva_24h"], novos["chuva_72h"], eid),
+                )
+                corrigidas += 1
+        con.commit()
+    return corrigidas
 
 
 def coletar_sace(baixar_series: bool = True, trabalhadores: int = 8) -> tuple[list[dict], list[str]]:
@@ -703,6 +799,7 @@ def coletar_sace(baixar_series: bool = True, trabalhadores: int = 8) -> tuple[li
                         if not est.get("medido_em"):
                             est["medido_em"] = str(cota["datahora"].iloc[-1])
 
+                chuva = _sem_pico_impossivel(chuva)
                 if _chuva_plausivel(chuva):
                     est["_serie_chuva"] = chuva
                     est.update(_acumulados(chuva))
@@ -1091,6 +1188,7 @@ def coletar_ana(
             linhas.append((r.get("DataHora"), chuva))
         if linhas:
             serie_chuva = pd.DataFrame(linhas, columns=["datahora", "valor"])
+            serie_chuva = _sem_pico_impossivel(serie_chuva)
             if _chuva_plausivel(serie_chuva):
                 est["_serie_chuva"] = serie_chuva
                 est.update(_acumulados(serie_chuva))
@@ -1587,6 +1685,18 @@ def sincronizar(
 
     avisar(0.94, f"Gravando {len(finais)} estações no banco…")
     _gravar(finais)
+
+    # A SERIE MANDA sobre o escalar. Ver `reconciliar_acumulados`: o painel
+    # exibe o campo do cadastro, e quando ele discorda da serie o usuario ve
+    # um numero que o dado nao sustenta -- foi assim que 324 mm viraram o
+    # destaque da tela com a serie da mesma estacao somando 58 mm.
+    try:
+        corrigidas = reconciliar_acumulados()
+        if corrigidas:
+            avisar(0.95, f"{corrigidas} acumulado(s) de chuva reconciliado(s) "
+                         f"com a série.")
+    except Exception as exc:
+        erros.append(f"reconciliar acumulados: {type(exc).__name__}: {exc}")
 
     # --- REMOVE ÓRFÃS: estação que sumiu da fonte tem de sumir do banco.
     #
