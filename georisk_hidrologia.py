@@ -2629,12 +2629,38 @@ def estimar_tempo_e_impacto_inundacao(
             medido["supera_persistencia"] and not resposta.get("ancora_defasada")
         )
         if not medido["supera_persistencia"]:
+            # O AVISO TEM DE CITAR A METRICA QUE REPROVOU.
+            #
+            # Este texto citava o MAE e concluia "nao houve ganho". Quando o
+            # MAE e MENOR que o da persistencia -- 33 cm contra 34 cm, caso
+            # real -- a frase contradiz os numeros que ela mesma acabou de
+            # mostrar, e quem le conclui, com razao, que ha erro no sistema.
+            #
+            # Quem reprova e o SKILL, que pesa o erro ao quadrado. Ele e o
+            # criterio certo para cheia: um modelo pode acompanhar bem o rio
+            # calmo e errar muito no pico, e e o pico que exige decisao. Mas
+            # entao e o skill que tem de aparecer, e a discordancia entre as
+            # duas medidas tem de ser dita, nao escondida.
+            ganha_no_mae = (
+                medido["mae_cm"] is not None
+                and medido["mae_persistencia_cm"] is not None
+                and medido["mae_cm"] < medido["mae_persistencia_cm"]
+            )
+            skill = medido.get("skill")
             resposta["avisos"].append(
                 f"Nas previsões passadas desta {medido['origem']} no horizonte "
-                f"de {medido['faixa']}, o erro medido foi de {medido['mae_cm']:.0f} cm "
+                f"de {medido['faixa']}, o erro médio foi de {medido['mae_cm']:.0f} cm "
                 f"contra {medido['mae_persistencia_cm']:.0f} cm de simplesmente "
-                f"supor o nível parado ({medido['n']} casos). Não houve ganho — "
-                f"a projeção não sustenta decisão neste horizonte."
+                f"supor o nível parado ({medido['n']} casos)"
+                + (
+                    f" — melhor no erro médio, mas o saldo ponderado pelo "
+                    f"quadrado do erro"
+                    + (f" é {skill:+.2f}" if skill is not None else " é negativo")
+                    + ", ou seja, ela erra onde mais importa: no evento."
+                    if ganha_no_mae else
+                    ". Não houve ganho."
+                )
+                + " A projeção não sustenta decisão neste horizonte."
             )
     else:
         resposta["erro_esperado_cm"] = None

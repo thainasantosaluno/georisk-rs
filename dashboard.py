@@ -1333,15 +1333,45 @@ with tab_hidro:
                     icon="⚠️",
                 )
             elif medido:
-                st.warning(
-                    f"**Erro medido alto neste horizonte:** "
-                    f"{medido['mae_cm']:.0f} cm em {medido['n']} previsões "
-                    f"passadas, contra {medido['mae_persistencia_cm']:.0f} cm "
-                    f"de simplesmente supor o nível parado — ou seja, aqui o "
-                    f"modelo ainda não ganha de não fazer nada. Diagnóstico, "
-                    f"não decisão.",
-                    icon="⚠️",
-                )
+                # O NUMERO EXIBIDO TEM DE SER O NUMERO QUE DECIDE.
+                #
+                # Esta mensagem mostrava o MAE e afirmava, com base nele, que
+                # o modelo "nao ganha de nao fazer nada". Sai contradicao na
+                # cara do usuario: "33 cm contra 34 cm" e o modelo GANHANDO,
+                # e a frase dizia o oposto.
+                #
+                # A causa e que selo e texto usavam metricas diferentes. O
+                # selo decide por SKILL, que pesa o erro ao quadrado; o texto
+                # mostrava MAE, que pesa linear. Os dois discordam exatamente
+                # quando o modelo acerta o dia a dia e erra feio no evento
+                # grande — que e o caso que importa numa cheia, e a razao de
+                # o criterio ser o skill.
+                #
+                # Agora a tela diz as duas coisas e explica a discordancia em
+                # vez de afirmar o que os proprios numeros contradizem.
+                mae = medido["mae_cm"]
+                mae_p = medido["mae_persistencia_cm"]
+                sk = medido.get("skill")
+                if mae < mae_p:
+                    st.warning(
+                        f"**No erro médio esta projeção empata com não fazer "
+                        f"nada** — {mae:.0f} cm contra {mae_p:.0f} cm de supor "
+                        f"o nível parado, em {medido['n']} previsões passadas. "
+                        f"O selo exige mais: ele mede o erro ao quadrado, que "
+                        f"pesa a cheia muito mais que o dia calmo"
+                        + (f", e aí o saldo é {sk:+.2f}" if sk is not None else "")
+                        + ". Ou seja, ela acompanha bem o rio parado e falha "
+                        "justamente no evento. Diagnóstico, não decisão.",
+                        icon="⚠️",
+                    )
+                else:
+                    st.warning(
+                        f"**Esta projeção erra mais que não fazer nada:** "
+                        f"{mae:.0f} cm contra {mae_p:.0f} cm de supor o nível "
+                        f"parado, em {medido['n']} previsões passadas aqui. "
+                        f"Diagnóstico, não decisão.",
+                        icon="⚠️",
+                    )
             elif resultado.get("sensor_incompleto"):
                 st.warning(
                     "**O sensor desta estação falhou agora há pouco e a "
