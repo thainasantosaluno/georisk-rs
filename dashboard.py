@@ -663,6 +663,33 @@ with tab_manchas:
                 ("inundacao", ver_inundacao), ("atual", ver_atual),
             ) if ligado
         )
+        # A ESTAÇÃO APARECE MESMO SEM MANCHA MODELADA.
+        #
+        # Esta aba desenhava SÓ polígonos — manchas oficiais e faixas. Onde
+        # não há mancha, a região ficava visualmente vazia, ainda que houvesse
+        # estação medindo e em alerta. Comparando com o painel do próprio
+        # SACE na região de Uruguaiana: lá aparecem as bolinhas de Uruguaiana
+        # (831 cm, Cota de Alerta) e Itaqui (828 cm, Cota de Alerta), e aqui
+        # não aparecia nada. O dado existia no banco o tempo todo; faltava
+        # desenhá-lo.
+        #
+        # É o pior tipo de falha de mapa: ausência que se lê como "não há
+        # estação aqui" ou, pior, "não há risco aqui".
+        #
+        # Raio pequeno pelo mesmo motivo da outra aba — marcador grande em
+        # zoom estadual vira mancha contínua e esconde o terreno.
+        for _, est_m in alvos.iterrows():
+            folium.CircleMarker(
+                location=[est_m["lat"], est_m["lon"]],
+                radius=3,
+                color="#ffffff", weight=0.6,
+                fill=True, fill_color=est_m["cor"], fill_opacity=0.95,
+                tooltip=(
+                    f"<b>{est_m['nome']}</b><br>{est_m.get('situacao', '')}<br>"
+                    f"Nível: {texto(est_m.get('nivel_cm'), ' cm')}"
+                ),
+            ).add_to(mapa_sat)
+
         resumo_oficial = gm.desenhar_manchas_oficiais(
             mapa_sat, alvos, opac_val, ver_oficial_cota, ver_oficial_evento,
             camadas=_camadas, mostrar_faixas=ver_faixas,
