@@ -1106,25 +1106,70 @@ with tab_hidro:
             "Sem dado" if volume is None or pd.isna(volume)
             else (f"{volume / 1e6:.1f} milhões m³" if volume >= 1e6 else f"{volume:,.0f} m³"),
         )
+        # Linguagem comum primeiro, sigla depois.
+        #
+        # Isto dizia "CN 73,3 · escoa 12 % do que cai · solo em 45 %". Nenhuma
+        # dessas três informações chega a quem não é hidrólogo: "CN" não
+        # significa nada fora da área, e "solo em 45 %" não diz 45 % de quê.
+        # O conteúdo é bom e fica — muda a ordem: o que a pessoa precisa
+        # entender vem na frente, o termo técnico vai junto para quem souber
+        # ler e para a auditoria não se perder.
+        saturacao = (resultado.get("vulnerabilidade") or {}).get("saturacao_pct")
+        escoa = (balanco.get("coeficiente_escoamento") or 0) * 100
+        if saturacao is None or pd.isna(saturacao):
+            leitura_solo = "encharcamento do solo sem dado"
+        elif saturacao >= 80:
+            leitura_solo = "**solo encharcado** — chuva nova escoa quase inteira"
+        elif saturacao >= 50:
+            leitura_solo = "solo úmido — absorve pouco"
+        else:
+            leitura_solo = "solo com capacidade de absorver"
         k2.caption(
-            f"CN {texto(resultado.get('cn_base'), '', 1)} · "
-            f"escoa {texto((balanco.get('coeficiente_escoamento') or 0) * 100, ' %', 0)} "
-            f"do que cai · solo em "
-            f"{texto((resultado.get('vulnerabilidade') or {}).get('saturacao_pct'), ' %', 0)}"
+            f"{leitura_solo} · desta chuva, "
+            f"**{texto(escoa, ' %', 0)} vira enxurrada** "
+            f"(saturação {texto(saturacao, ' %', 0)}, "
+            f"CN {texto(resultado.get('cn_base'), '', 1)})"
         )
 
+        # A HIERARQUIA IMPORTA MAIS QUE A INFORMAÇÃO AQUI
+        #
+        # Este passo exibia "Sobe até 298 cm" com o MESMO peso visual do nível
+        # medido ao lado. Para quem não é hidrólogo, os dois pareciam fatos da
+        # mesma natureza — e não são: o nível é medição, isto é estimativa.
+        #
+        # E é a estimativa mais frágil do sistema. Medido contra as cheias de
+        # novembro, com o modelo travado antes de cada evento, a projeção
+        # captura cerca de 30 % da subida que de fato ocorreu. A causa está
+        # medida e não é do método: no instante da decisão, só 12 % da chuva
+        # que vai causar a cheia já caiu.
+        #
+        # Exibir isso como número de mesma autoridade que a régua não é só
+        # confuso, é enganoso — alguém lê como promessa. Fica como estimativa
+        # rotulada, e a faixa ainda em validação vai dita na própria tela, não
+        # escondida num `help` que ninguém abre com a água subindo.
         k3.metric(
-            "3 · Sobe até",
+            "3 · Estimativa de pico",
             texto(pico_cm, " cm"),
             delta=(
                 None if pico_cm is None or atual_cm is None
-                else f"{pico_cm - atual_cm:+.0f} cm sobre os {atual_cm:.0f} de agora"
+                else f"{pico_cm - atual_cm:+.0f} cm sobre os {atual_cm:.0f} medidos"
             ),
+            help="Estimativa estatística, não medição. Validada contra as "
+                 "cheias de novembro/2026: captura cerca de 30 % da subida "
+                 "real, subestimando. Use como indicação de direção, não "
+                 "como valor esperado.",
         )
-        k3.caption(f"tendência: {ou(resultado.get('tendencia'))}")
+        k3.caption(
+            f"⚠️ estimativa em validação — tende a **subestimar** · "
+            f"tendência: {ou(resultado.get('tendencia'))}"
+        )
 
+        # Este é o passo que a validação sustenta melhor: os tempos de viagem
+        # medidos entre estações vizinhas SOMAM ao longo do rio (Muçum→Estrela
+        # dá 7,0 h medido direto contra 7,0 h somando os trechos). É física se
+        # confirmando no dado — merece ficar legível, não enterrado em sigla.
         k4.metric(
-            "4 · Em",
+            "4 · A água leva",
             f"{resultado['tc_horas']:.1f} h" if resultado["tc_horas"] else "Indeterminado",
             help="Tempo de resposta da bacia: defasagem de maior correlação "
                  "entre a chuva e a taxa de subida do rio."
@@ -1153,32 +1198,44 @@ with tab_hidro:
         montantes = resultado.get("montante") or []
 
         if sobe and escoamento_nulo:
+            # Mesma explicação de antes, dita para quem não é da área. O ponto
+            # que a pessoa precisa entender é um só: o rio sobe sem a chuva de
+            # agora porque a água já está vindo de cima. O vocabulário do
+            # balanço ("abstração inicial", "SCS-CN") vai no fim, entre
+            # parênteses, para quem for auditar.
             st.info(
-                f"**A chuva recente não gera escoamento superficial agora** — "
-                f"{texto(balanco.get('precipitacao_total_mm'), ' mm', 1)} não "
-                f"superam a abstração inicial de "
-                f"{texto(balanco.get('abstracao_inicial_mm'), ' mm', 1)} "
-                f"(solo em {texto(balanco.get('saturacao_pct'), ' %', 0)} de "
-                f"saturação). A subida projetada vem da água **já em trânsito**: "
-                f"o modelo lê o nível e a taxa de subida atuais junto com as "
-                f"janelas de chuva e as características da bacia. O balanço "
-                f"SCS-CN mede quanto a chuva NOVA acrescenta; a projeção mede "
-                f"para onde o rio vai.",
+                f"**O rio sobe por água que já está vindo de cima, não pela "
+                f"chuva de agora.** Os "
+                f"{texto(balanco.get('precipitacao_total_mm'), ' mm', 1)} que "
+                f"caíram aqui foram absorvidos pelo solo e não viraram "
+                f"enxurrada — mas a chuva que caiu antes, rio acima, está a "
+                f"caminho. "
+                f"(Tecnicamente: a lâmina não supera a abstração inicial de "
+                f"{texto(balanco.get('abstracao_inicial_mm'), ' mm', 1)}, com "
+                f"solo em {texto(balanco.get('saturacao_pct'), ' %', 0)} de "
+                f"saturação; o balanço SCS-CN mede o que a chuva NOVA "
+                f"acrescenta, a projeção mede para onde o rio vai.)",
                 icon="💡",
             )
 
-        st.caption(
-            "Entram na projeção: nível e taxa de subida atuais, chuva de 1 h, "
-            "3 h, 12 h, 24 h e 72 h, Curve Number da bacia, densidade de "
-            "drenagem, densidade de lineamentos e área — "
-            f"via {ou(resultado.get('origem_projecao'))}."
-            + (" Montante considerado: "
-               + ", ".join(f"{m['nome']} (+{m['lag_horas']:.1f} h, r={m['correlacao']:.2f})"
-                           for m in montantes)
-               + ("." if resultado.get("usou_montante")
-                  else " — testado e NÃO usado, não melhorou a previsão.")
-               if montantes else "")
-        )
+        # DE ONDE VEM A ÁGUA — a informação mais útil desta tela para quem
+        # mora no lugar, e a que a validação sustenta melhor.
+        #
+        # Aqui ficava a lista de preditores ("Curve Number da bacia, densidade
+        # de lineamentos…, r=0,78"), que é instrumentação de pesquisa e não
+        # diz nada a quem não é da área. Ela não some — foi para o expansor
+        # "Diagnóstico do modelo", logo abaixo, junto com o resto da auditoria.
+        #
+        # No lugar fica o que a pessoa de fato usa: se o rio subir lá em cima,
+        # quanto tempo até chegar aqui.
+        if montantes:
+            trechos = ", ".join(
+                f"**{m['nome']}** ({m['lag_horas']:.0f} h)" for m in montantes[:3]
+            )
+            st.caption(
+                f"💧 A água que passa por {trechos} chega aqui depois desse "
+                f"tempo — medido pela própria série das estações, não estimado."
+            )
 
         # --- Confiabilidade em destaque: é o que decide se dá para usar
         # O selo agora carrega o número medido. "Confiável" sozinho é opinião;
@@ -1361,6 +1418,41 @@ with tab_hidro:
                 "O R² de treino é sempre bem maior que o de validação — assinatura "
                 "de um modelo que se ajusta ao passado recente. O número que vale "
                 "para decidir é o ganho sobre a persistência."
+            )
+
+            # A lista de preditores vive AQUI, não na tela principal. É
+            # auditoria — permite conferir exatamente o que entrou na conta —
+            # e é ilegível para quem não é da área. As duas coisas são
+            # verdadeiras ao mesmo tempo, e por isso ela não some: muda de
+            # lugar, para um clique de distância.
+            st.markdown("**O que entra na projeção**")
+            st.caption(
+                "Nível e taxa de subida atuais; chuva acumulada em 1 h, 3 h, "
+                "12 h, 24 h e 72 h; Curve Number da bacia; densidade de "
+                "drenagem; densidade de lineamentos; área drenada — "
+                f"via {ou(resultado.get('origem_projecao'))}, conjunto "
+                f"escolhido: {ou(resultado.get('preditores_escolhidos'))}."
+            )
+            if montantes:
+                st.caption(
+                    "Montante testado: "
+                    + ", ".join(
+                        f"{m['nome']} (+{m['lag_horas']:.1f} h, r={m['correlacao']:.2f})"
+                        for m in montantes
+                    )
+                    + ("." if resultado.get("usou_montante")
+                       else " — testado e NÃO usado: não melhorou a previsão.")
+                )
+
+            # O limite do sistema, dito onde quem audita vai procurar.
+            st.caption(
+                "**Limite medido da estimativa de pico.** Retrotestada contra "
+                "as cheias de novembro/2026 com o modelo travado antes de cada "
+                "evento, ela captura cerca de 30 % da subida real e subestima. "
+                "A causa está medida e não é do método: no instante em que o "
+                "rio começa a subir, apenas 12 % (mediana) da chuva que vai "
+                "causar a cheia já caiu. Fechar isso exige previsão de "
+                "precipitação acoplada, que o sistema ainda não tem."
             )
 
 
