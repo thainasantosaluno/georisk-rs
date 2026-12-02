@@ -1265,11 +1265,72 @@ with tab_hidro:
                 icon="✅",
             )
         else:
-            st.warning(
-                "**Projeção sem confiabilidade estatística no momento.** Os números "
-                "abaixo servem para diagnóstico, não para decisão.",
-                icon="⚠️",
-            )
+            # O AVISO TEM DE DIZER A CAUSA, E ELA NEM SEMPRE É ESTATÍSTICA.
+            #
+            # Este bloco dizia sempre "Projeção sem confiabilidade estatística
+            # no momento". Medido nas 46 estações com cota oficial, as 24 sem
+            # selo se repartem assim:
+            #
+            #   9  série CONGELADA na fonte (de 16 h a 111 h sem publicar)
+            #   9  correlação chuva–nível fraca (r de 0,08 a 0,28)
+            #   4  erro medido alto em previsões passadas
+            #   2  falha recente de sensor
+            #
+            # Só as duas últimas são "sem confiabilidade estatística". Para as
+            # nove congeladas a frase é falsa e injusta com o cálculo: Bom
+            # Retiro do Sul tem ganho 0,11 e horizonte útil de 14,75 h — a
+            # estatística dela está boa, o que parou foi o SACE, há 85 h.
+            #
+            # Culpar o modelo por problema da fonte faz quem lê desconfiar da
+            # coisa errada, e esconde o que de fato precisa ser resolvido.
+            r_chuva = resultado.get("correlacao_chuva_nivel")
+            if resultado.get("ancora_defasada"):
+                # A tarja vermelha no topo já explicou a defasagem em detalhe;
+                # aqui só se diz por que não há selo, sem repetir tudo.
+                st.warning(
+                    f"**Sem selo de confiança porque o dado está velho, não "
+                    f"porque o cálculo falhou.** A fonte parou de publicar a "
+                    f"série desta estação há "
+                    f"{resultado.get('idade_ancora_horas', 0):.0f} h — veja a "
+                    f"tarja acima. Projeção sobre nível velho não sustenta "
+                    f"decisão, por melhor que seja o ajuste.",
+                    icon="🕐",
+                )
+            elif r_chuva is not None and r_chuva < 0.30:
+                st.warning(
+                    f"**A chuva medida não explica o nível deste rio aqui** "
+                    f"(correlação {r_chuva:.2f}, abaixo de 0,30). Pode ser "
+                    f"regularização por barragem, influência de maré ou de "
+                    f"remanso, ou chuva caindo onde não há posto. Os números "
+                    f"abaixo servem para diagnóstico, não para decisão.",
+                    icon="⚠️",
+                )
+            elif medido:
+                st.warning(
+                    f"**Erro medido alto neste horizonte:** "
+                    f"{medido['mae_cm']:.0f} cm em {medido['n']} previsões "
+                    f"passadas, contra {medido['mae_persistencia_cm']:.0f} cm "
+                    f"de simplesmente supor o nível parado — ou seja, aqui o "
+                    f"modelo ainda não ganha de não fazer nada. Diagnóstico, "
+                    f"não decisão.",
+                    icon="⚠️",
+                )
+            elif resultado.get("sensor_incompleto"):
+                st.warning(
+                    "**O sensor desta estação falhou agora há pouco e a "
+                    "projeção foi omitida.** Não é o modelo que recusou: "
+                    "faltam as leituras do instante atual, que são a entrada "
+                    "do cálculo. Volta sozinho quando a estação retomar.",
+                    icon="🔌",
+                )
+            else:
+                st.warning(
+                    "**Ainda sem previsões passadas suficientes para medir o "
+                    "acerto nesta estação.** O selo aparece sozinho quando "
+                    "houver histórico bastante. Até lá: diagnóstico, não "
+                    "decisão.",
+                    icon="⚠️",
+                )
         for aviso in resultado["avisos"]:
             st.caption(f"• {aviso}")
 

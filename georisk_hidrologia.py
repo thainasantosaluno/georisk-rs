@@ -2261,6 +2261,11 @@ def estimar_tempo_e_impacto_inundacao(
     x_atual = preditores.iloc[-1]
 
     if x_atual.isna().any():
+        # Marca explícita para quem exibe. Sem ela o painel não distinguia
+        # "sensor falhou agora" de "ainda não há histórico para medir o
+        # acerto", e acabava anunciando a causa errada — que é justamente o
+        # defeito que o aviso de confiabilidade tinha.
+        resposta["sensor_incompleto"] = True
         resposta["avisos"].append(
             "Preditores do instante atual incompletos (falha recente de sensor); "
             "a projeção foi omitida."
