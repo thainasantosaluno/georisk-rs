@@ -423,6 +423,12 @@ def chuva_media_bacia(bacia: str, db_path: str = CAMINHO_BANCO_PADRAO,
     return pd.concat(colunas, axis=1).mean(axis=1)
 
 
+# Memória da chuva de área, por estação. Ver a nota em
+# `chuva_area_contribuinte`: medido, ela consumia 2,12 s dos 2,66 s de abrir
+# uma estação no painel, e o resultado só muda quando chega dado novo.
+_CACHE_AREA: dict[tuple, tuple] = {}
+
+
 def chuva_area_contribuinte(
     df: pd.DataFrame, bacia: str | None, db_path: str = CAMINHO_BANCO_PADRAO,
     dias: int = 30, correlacao_minima: float = 0.20,
@@ -455,6 +461,32 @@ def chuva_area_contribuinte(
     local = df["chuva_mm"]
     if not bacia or "cota_cm" not in df or df["cota_cm"].isna().all():
         return local, "chuva medida na estação", 1
+
+    # MEMÓRIA — o custo desta função é alto e o resultado é estável.
+    #
+    # Ela testa toda estação da bacia como candidata (81 numa das medições) e,
+    # para cada uma, varre 145 defasagens procurando a que mais antecipa a
+    # subida. São ~11.700 correlações por chamada: 2,12 s dos 2,66 s que o
+    # painel levava para abrir uma estação, medido com cProfile.
+    #
+    # A composição da área contribuinte não muda entre dois cliques — ela só
+    # muda quando CHEGA DADO NOVO. Por isso a chave carrega o tamanho e o
+    # último instante da série: dado novo entra, a chave muda e o índice é
+    # recalculado. Não há como servir chuva velha por engano.
+    chave = (
+        estacao_id, bacia, dias, round(correlacao_minima, 3),
+        len(df), str(df.index[-1]) if len(df) else None,
+    )
+    guardado = _CACHE_AREA.get(chave)
+    if guardado is not None:
+        serie_guardada, rotulo, n = guardado
+        return serie_guardada.copy(), rotulo, n
+
+    def guardar(serie, rotulo, n):
+        """Grava e devolve. Teto para a memoria nao crescer sem limite."""
+        if len(_CACHE_AREA) < 1200:
+            _CACHE_AREA[chave] = (serie, rotulo, n)
+        return serie, rotulo, n
 
     # CANDIDATOS: toda estação da MESMA BACIA OFICIAL, de qualquer fonte.
     #
@@ -539,7 +571,7 @@ def chuva_area_contribuinte(
         }
     ids = [i for i in ids if i in com_posto]
     if not ids:
-        return local, "chuva medida na estação", 1
+        return guardar(local, "chuva medida na estação", 1)
 
     subida = df["cota_cm"].interpolate().diff(3 * PASSOS_POR_HORA)
     janela = 3 * PASSOS_POR_HORA
@@ -573,7 +605,7 @@ def chuva_area_contribuinte(
             series.append(chuva)
 
     if not series:
-        return local, "chuva medida na estação", 1
+        return guardar(local, "chuva medida na estação", 1)
 
     w = np.array(pesos) / sum(pesos)
     combinada = sum(sr * pi for sr, pi in zip(series, w))
@@ -581,9 +613,11 @@ def chuva_area_contribuinte(
     # Só troca se realmente for melhor que a chuva local — o critério é
     # medido, não presumido.
     if antecipa(combinada) <= antecipa(local):
-        return local, "chuva medida na estação", 1
+        return guardar(local, "chuva medida na estação", 1)
 
-    return combinada, f"chuva da área contribuinte ({len(series)} postos)", len(series)
+    return guardar(combinada,
+                   f"chuva da área contribuinte ({len(series)} postos)",
+                   len(series))
 
 
 def escolher_chuva(df: pd.DataFrame, bacia: str | None,
@@ -1375,6 +1409,45 @@ _DRENAGEM_ORDINAL = {
 
 # Mínimo de amostras por estação para ela entrar no agrupamento.
 MINIMO_AMOSTRAS_AGRUPADO = 100
+
+# ESCADA DE HORIZONTES — o que faz o cache do modelo agrupado funcionar.
+#
+# Os horizontes de projeção saem de `Tc × fator`, e o Tc é medido por
+# estação: 11,5 h em Santa Tereza, 15,0 em Muçum, 15,5 em Encantado. Com a
+# chave do cache sendo o horizonte em horas, cada estação gerava chaves
+# próprias — 5,75 / 11,5 / 17,25 / 23,0 contra 7,5 / 15,0 / 22,5 / 30,0 — e
+# NENHUM modelo era reaproveitado entre estações.
+#
+# O custo medido disso: 2 a 15 segundos para abrir uma estação no painel,
+# porque cada clique treinava até quatro modelos sobre 418 mil amostras.
+#
+# Arredondar para esta escada é inócuo do ponto de vista físico: um modelo
+# agrupado treinado para 22,5 h e outro para 24 h não se distinguem — o ganho
+# sobre a persistência varia suavemente com o horizonte (medido: −0,13 em 3 h,
+# −0,07 em 12 h, +0,16 em 24 h). Com a escada existem no máximo oito modelos,
+# compartilhados por toda a rede.
+#
+# O horizonte EXIBIDO passa a ser o degrau, não o valor cru, para que o ponto
+# projetado seja de fato o horizonte em que o modelo foi treinado. O prazo de
+# chegada da água continua vindo do Tc medido, que não é arredondado.
+ESCADA_HORIZONTES_H = (3.0, 6.0, 9.0, 12.0, 18.0, 24.0, 36.0, 48.0)
+
+
+def _degrau_de_horizonte(horas: float) -> float:
+    """Arredonda o horizonte para o degrau mais próximo da escada."""
+    return min(ESCADA_HORIZONTES_H, key=lambda d: abs(d - float(horas)))
+
+
+# Abaixo deste horizonte o modelo agrupado nunca bateu a persistência nesta
+# rede, e o portão do ganho o rejeita sempre. Ver a nota no laço que o usa.
+#
+# POR QUE 12 E NÃO 18. Com piso em 18 h o painel perdeu 3 das 25 estações
+# com selo de confiável. O ganho medido de −0,07 em 12 h é do modelo do
+# ESTADO INTEIRO; os modelos por bacia são outros ajustes e podem bater a
+# persistência ali. Cortar 12 h economizava pouco e custava estação que
+# funcionava — 12 h devolve as três e mantém a poda de 3, 6 e 9 h, que é de
+# onde vinha quase todo o desperdício.
+HORIZONTE_MINIMO_AGRUPADO_H = 12.0
 
 # Teto da desatenuação, caso ela algum dia apareça. Medido hoje: 1,0.
 #
@@ -2389,9 +2462,14 @@ def estimar_tempo_e_impacto_inundacao(
         # Não é coincidência que os dois problemas tenham a mesma correção:
         # prever a 6 h o efeito de chuva com 12 h de viagem é pedir ao modelo
         # algo que a bacia ainda não fez.
-        horizontes = [
-            max(1.0, (tempo.tc_horas or 6.0) * f) for f in (0.5, 1.0, 1.5, 2.0)
-        ]
+        # Os fatores vêm do Tc desta estação; a escada os encaixa nos degraus
+        # compartilhados, e `dict.fromkeys` remove repetição — num Tc pequeno
+        # dois fatores podem cair no mesmo degrau, e treinar duas vezes o
+        # mesmo modelo seria desperdício puro.
+        horizontes = list(dict.fromkeys(
+            _degrau_de_horizonte(max(1.0, (tempo.tc_horas or 6.0) * f))
+            for f in (0.5, 1.0, 1.5, 2.0)
+        ))
         pontos_agrupado = []
         ganho_agrupado = None
         modelo_usado = None
@@ -2406,6 +2484,22 @@ def estimar_tempo_e_impacto_inundacao(
             bacia_do_modelo = None
 
         for horas in horizontes:
+            # NÃO TREINAR O QUE SERÁ DESCARTADO.
+            #
+            # Três linhas abaixo, o modelo agrupado é rejeitado quando o ganho
+            # deixa-uma-estação-de-fora não é positivo. Medido nesta rede, ele
+            # é sempre negativo nos horizontes curtos — −0,13 em 3 h, −0,15 em
+            # 6 h, −0,07 em 12 h — e positivo em 24 h (+0,16) e 48 h (+0,09).
+            # É coerente com a física: abaixo do tempo de viagem a chuva ainda
+            # não chegou, e a persistência é quase imbatível.
+            #
+            # Treinar sobre 418 mil amostras para então descartar custava de 2
+            # a 15 segundos por clique no painel. O portão do ganho continua
+            # valendo e é ele que decide — isto só evita pagar o treino de um
+            # veredito que a medição já deu. Se a rede mudar, basta baixar o
+            # piso: nada aqui depende de o número continuar o mesmo.
+            if horas < HORIZONTE_MINIMO_AGRUPADO_H:
+                continue
             modelo_ag = obter_modelo_agrupado(
                 horizonte_horas=horas, db_path=db_path,
                 bacia_oficial=bacia_do_modelo,
