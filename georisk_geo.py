@@ -233,6 +233,29 @@ def criar_schema_geo(db_path: str = CAMINHO_BANCO_PADRAO) -> None:
                 calculado_em   TEXT
             );
 
+            -- CN pela ÁREA DE CADA ESTAÇÃO, não pela bacia inteira.
+            --
+            -- Tabela SEPARADA de `cn_bacia`, de propósito: a da bacia continua
+            -- existindo e continua sendo o recurso quando esta não cobre a
+            -- estação. Nada aqui substitui aquilo.
+            --
+            -- A razão de existir está medida: o CN por bacia varia de 73,3 a
+            -- 74,8 entre as QUATRO bacias caracterizadas, de 26 mil a 215 mil
+            -- km². Amplitude de 1,5 ponto não distingue estação nenhuma, e a
+            -- condicionante de solo e uso ficava no código sem poder agir.
+            -- Por área de estação, no piloto do Taquari, o CN foi de 71,2 a
+            -- 77,6 — amplitude 6,4. Para uma chuva de 50 mm isso é a
+            -- diferença entre 6,6 e 11,5 mm de chuva efetiva: 74 %.
+            CREATE TABLE IF NOT EXISTS cn_estacao (
+                id_estacao     TEXT PRIMARY KEY,
+                cn_medio       REAL,
+                amostras       INTEGER,
+                raio_km        REAL,   -- raio do disco amostrado
+                area_km2       REAL,   -- área drenada publicada pela ANA
+                composicao     TEXT,   -- JSON: uso e grupo hidrológico
+                calculado_em   TEXT
+            );
+
             CREATE TABLE IF NOT EXISTS drenagem_cache (
                 chave     TEXT PRIMARY KEY,   -- lat_lon_raio arredondados
                 geojson   TEXT,
@@ -872,6 +895,225 @@ def calcular_cn_bacia(
     avisar(1.0, f"CN da bacia {bacia}: {cn_medio}")
     return {"bacia": bacia, "cn_medio": cn_medio, "amostras": validos,
             "composicao": composicao, "calculado_em": _agora(), "do_cache": False}
+
+
+def calcular_cn_estacoes(
+    bacia: str,
+    db_path: str = CAMINHO_BANCO_PADRAO,
+    lado_grade: int = 40,
+    progresso=None,
+    recalcular: bool = False,
+) -> list[dict]:
+    """CN pela área de CADA ESTAÇÃO da bacia, não um número para a bacia toda.
+
+    POR QUE ESTA FUNÇÃO EXISTE
+    --------------------------
+    O CN entrava no modelo como coluna constante por estação e, pior, era o
+    mesmo para toda a bacia. Medido: 73,3 / 74,8 / 74,8 / 74,1 nas quatro
+    bacias caracterizadas — amplitude de 1,5 ponto entre áreas de 26 mil e
+    215 mil km². A condicionante de solo e uso estava no código sem poder
+    discriminar coisa alguma.
+
+    Por área de estação, no piloto do Taquari, o CN vai de 71,2 (Passo
+    Carreiro) a 77,6 (Barra do Fão), com Passo Tainhas — cabeceira de
+    1.120 km² sob floresta — em 77,4. Amplitude 6,4. Para uma chuva de 50 mm
+    isso separa 6,6 mm de chuva efetiva de 11,5 mm: 74 % de diferença no
+    escoamento gerado.
+
+    A APROXIMAÇÃO, E O QUE ELA NÃO É
+    --------------------------------
+    A área contribuinte é aproximada por um DISCO centrado na estação, com
+    área igual à área drenada que a ANA publica, recortado pelo contorno da
+    bacia. **Não é uma bacia delineada por topografia** — delinear exigiria
+    rodar acumulação de fluxo sobre o MDE para cada estação.
+
+    É um proxy de ESCALA, que é justamente o que faltava: uma cabeceira de
+    1.120 km² amostra os morros dela; uma foz de 25.900 km² amostra a região
+    toda, como deve. A consequência honesta aparece no piloto: as estações
+    grandes convergem todas para 72–73, porque os discos delas cobrem quase a
+    mesma área. A discriminação real é das cabeceiras e das médias.
+
+    NÃO SUBSTITUI NADA. Grava em `cn_estacao`; `cn_bacia` continua intacta e
+    continua valendo para quem não tiver registro aqui.
+    """
+    from collections import Counter
+    import math
+
+    from shapely.geometry import shape, Point
+    from shapely.ops import unary_union
+    from shapely.prepared import prep
+    from shapely.strtree import STRtree
+
+    criar_schema_geo(db_path)
+
+    def avisar(f, m):
+        if progresso:
+            try:
+                progresso(f, m)
+            except Exception:
+                pass
+
+    rotulo = BACIAS_SACE.get(bacia, bacia)
+    with _conectar(db_path) as con:
+        alvo = con.execute(
+            "SELECT e.id, e.nome, e.lat, e.lon, a.area_km2 "
+            "FROM estacao e JOIN area_drenagem a ON a.id_estacao = e.id "
+            "WHERE e.lat IS NOT NULL AND e.lon IS NOT NULL AND a.area_km2 > 0 "
+            "AND e.bacia = ?", (rotulo,),
+        ).fetchall()
+        if not recalcular:
+            feitos = {r[0] for r in con.execute(
+                "SELECT id_estacao FROM cn_estacao")}
+            alvo = [r for r in alvo if r[0] not in feitos]
+
+    if not alvo:
+        avisar(1.0, f"{rotulo}: nada a calcular.")
+        return []
+
+    avisar(0.05, f"{rotulo}: {len(alvo)} estações; baixando contorno…")
+    geo = baixar_bacia(bacia, db_path)
+    if not geo or not geo.get("features"):
+        return []
+    contorno = unary_union([shape(f["geometry"]) for f in geo["features"]])
+    minx, miny, maxx, maxy = contorno.bounds
+
+    # Uso da terra e pedologia baixados UMA VEZ para a bacia inteira. Baixar
+    # por estação seriam centenas de consultas ao WFS do IBGE para cobrir
+    # repetidamente a mesma área.
+    avisar(0.15, "Baixando uso e cobertura da terra (IBGE)…")
+    uso = _wfs_geojson(CAMADA_USO_TERRA, (minx, miny, maxx, maxy))
+    geo_uso, classe_uso = [], []
+    for f in uso.get("features", []):
+        try:
+            geo_uso.append(shape(f["geometry"]))
+            classe_uso.append(f["properties"].get("classe"))
+        except Exception:
+            continue
+    arvore_uso = STRtree(geo_uso) if geo_uso else None
+    avisar(0.45, f"{len(geo_uso)} polígonos de uso.")
+
+    geo_solo, grupo_solo, ordem_solo = [], [], []
+    for k, carta in enumerate(CARTAS_PEDOLOGIA):
+        avisar(0.5 + 0.05 * k, f"Pedologia {carta.split(':')[-1]}…")
+        try:
+            ped = _wfs_geojson(carta, (minx, miny, maxx, maxy))
+        except Exception:
+            continue
+        for f in ped.get("features", []):
+            g = _grupo_do_solo(f["properties"])
+            if g is None:
+                continue
+            try:
+                geo_solo.append(shape(f["geometry"]))
+            except Exception:
+                continue
+            grupo_solo.append(g)
+            ordem_solo.append(f["properties"].get("Ordem"))
+    arvore_solo = STRtree(geo_solo) if geo_solo else None
+
+    geo_lito, grupo_lito = [], []
+    try:
+        lito = _wfs_geojson(CAMADA_GEOLOGIA, (minx, miny, maxx, maxy))
+        for f in lito.get("features", []):
+            g = _grupo_da_litologia(f["properties"].get("nm_unidade"))
+            if g is None:
+                continue
+            try:
+                geo_lito.append(shape(f["geometry"]))
+            except Exception:
+                continue
+            grupo_lito.append(g)
+    except Exception:
+        pass
+    arvore_lito = STRtree(geo_lito) if geo_lito else None
+    avisar(0.7, f"{len(geo_solo)} de solo, {len(geo_lito)} de litologia.")
+
+    saida = []
+    for k, (eid, nome, lat, lon, area) in enumerate(alvo, start=1):
+        avisar(0.7 + 0.3 * k / len(alvo), f"CN de {nome}…")
+        raio_km = math.sqrt(float(area) / math.pi)
+        regiao = Point(float(lon), float(lat)).buffer(
+            raio_km / 111.0, quad_segs=24
+        ).intersection(contorno)
+        if regiao.is_empty:
+            continue
+
+        rx0, ry0, rx1, ry1 = regiao.bounds
+        pronto = prep(regiao)
+        px, py = (rx1 - rx0) / lado_grade, (ry1 - ry0) / lado_grade
+        pontos = [
+            Point(rx0 + (i + .5) * px, ry0 + (j + .5) * py)
+            for i in range(lado_grade) for j in range(lado_grade)
+        ]
+        pontos = [p for p in pontos if pronto.contains(p)]
+
+        soma, validos = 0.0, 0
+        c_uso, c_grupo = Counter(), Counter()
+        for p in pontos:
+            classe = None
+            if arvore_uso is not None:
+                for i in arvore_uso.query(p):
+                    if geo_uso[i].contains(p):
+                        classe = classe_uso[i]
+                        break
+            if not classe:
+                continue          # fora do RS: a camada do IBGE é estadual
+            grupo, ordem = None, None
+            if arvore_solo is not None:
+                for i in arvore_solo.query(p):
+                    if geo_solo[i].contains(p):
+                        grupo, ordem = grupo_solo[i], ordem_solo[i]
+                        break
+            if ordem and str(ordem).upper() in SOLOS_RASOS and arvore_lito is not None:
+                for i in arvore_lito.query(p):
+                    if geo_lito[i].contains(p):
+                        grupo = grupo_lito[i]
+                        break
+            gf = grupo or GRUPO_PADRAO
+            soma += CN_POR_USO.get(classe, {}).get(gf, CN_PADRAO_CLASSE)
+            c_uso[classe] += 1
+            c_grupo[gf] += 1
+            validos += 1
+
+        if not validos:
+            continue
+        cn = round(soma / validos, 1)
+        composicao = {
+            "uso_da_terra": dict(c_uso.most_common()),
+            "grupo_hidrologico": dict(c_grupo.most_common()),
+            "pontos_amostrados": len(pontos),
+            "pontos_no_rs": validos,
+            "aproximacao": "disco de area igual a area drenada, recortado pela bacia",
+        }
+        with _conectar(db_path) as con:
+            con.execute(
+                "INSERT OR REPLACE INTO cn_estacao "
+                "(id_estacao, cn_medio, amostras, raio_km, area_km2, "
+                " composicao, calculado_em) VALUES (?,?,?,?,?,?,?)",
+                (eid, cn, validos, round(raio_km, 1), float(area),
+                 json.dumps(composicao, ensure_ascii=False), _agora()),
+            )
+        saida.append({"id": eid, "nome": nome, "cn": cn,
+                      "amostras": validos, "raio_km": round(raio_km, 1)})
+
+    avisar(1.0, f"{rotulo}: {len(saida)} estações com CN próprio.")
+    return saida
+
+
+def cn_da_estacao(estacao_id: str, db_path: str = CAMINHO_BANCO_PADRAO) -> float | None:
+    """CN da área desta estação, se calculado. `None` cai no CN da bacia."""
+    try:
+        with _conectar(db_path) as con:
+            linha = con.execute(
+                "SELECT cn_medio FROM cn_estacao WHERE id_estacao = ?",
+                (estacao_id,),
+            ).fetchone()
+        return float(linha[0]) if linha and linha[0] else None
+    except Exception:
+        # A tabela pode não existir num banco montado só pelo coletor — e
+        # isso NÃO pode derrubar a projeção. Já aconteceu com `bacia_oficial`
+        # e custou o sistema mudo durante uma cheia.
+        return None
 
 
 # Rótulo da bacia usado em `estacao.bacia` -> chave da bacia no SACE.

@@ -1446,6 +1446,24 @@ def _amostras_da_estacao(
     area_estacao = None
     try:
         import georisk_geo as gg
+        # CN DA BACIA, e não o `cn_estacao` — que existe e está calculado.
+        #
+        # `georisk_geo.calcular_cn_estacoes` dá a cada estação o CN da área
+        # que ela drena, e isso resolve de fato a falta de amplitude: 67,5 a
+        # 85,9 entre 50 estações, contra 1,5 ponto entre as quatro bacias.
+        # A condicionante passou a discriminar.
+        #
+        # E MESMO ASSIM NÃO ENTRA AQUI, porque foi medido e piorou. Ligando o
+        # CN por área, a captura dos eventos de novembro caiu de 31 % para
+        # 24 % (24/11 de 32 % para 18 %) e o ganho do agrupado piorou em 3 e
+        # 6 h. Amplitude maior não é o mesmo que informação melhor: o disco
+        # de área é um proxy de escala, não a bacia delineada por topografia,
+        # e o erro dessa aproximação entra junto com o sinal.
+        #
+        # O dado fica calculado e disponível em `cn_estacao` — serve para
+        # caracterizar estação inoperante e para quando houver previsão de
+        # chuva, que é o que de fato falta. Trocar para ele aqui é uma linha,
+        # e só deve acontecer quando medir melhor.
         cn = gg.cn_da_bacia(estacao.get("bacia"), db_path)
         carac = next(
             (c for c in gg.caracterizacoes(db_path)
@@ -1871,6 +1889,9 @@ def estimar_tempo_e_impacto_inundacao(
             cn_bacia = gg.cn_da_bacia(cadastro.get("bacia"), db_path)
         except Exception:
             cn_bacia = None
+        # Ver a nota em `_amostras_da_estacao`: existe `cn_estacao`, com CN
+        # por área drenada e amplitude 12× maior, e ele NÃO é usado porque
+        # medir mostrou que piora. Fica guardado, não ligado.
         if cn_bacia:
             cn_base, cn_origem = float(cn_bacia), "IBGE: pedologia + uso da terra da bacia"
         else:
