@@ -43,5 +43,33 @@ REM coleta principal ja foi gravada acima e nao pode ser derrubada por isto.
 python -X utf8 georisk_grade.py --coletar --horas 48 --limite 48 >> "%LOG%" 2>&1
 if errorlevel 1 echo AVISO: grade MERGE indisponivel nesta rodada>> "%LOG%"
 
+REM ---------------------------------------------------------------------------
+REM PROJETAR, mas so quando a projecao estiver velha.
+REM
+REM Esta tarefa coletava e NAO projetava. O painel le `projecao_cache` do banco
+REM local, entao a projecao daqui envelhecia ate alguem rodar a mao -- foi
+REM encontrada com 64 h de atraso, e o painel exibindo a tarja de defasagem.
+REM Quem projetava era so o workflow do GitHub, e o resultado dele vai para o
+REM CSV versionado, nao para este banco.
+REM
+REM O portao e a IDADE do proprio resultado, nao o relogio: mesma licao do
+REM workflow, onde a janela de 15 min a cada 3 h nunca era acertada.
+REM
+REM A decisao mora no PYTHON, via --se-velha, e nao aqui. A primeira versao
+REM punha a regra neste arquivo, com python embutido e `if errorlevel`, e o
+REM bloco simplesmente NAO EXECUTOU: sem erro, sem linha de log, nada. Entre
+REM `%%` escapado, parenteses dentro de bloco e redirecionamento, o .cmd e
+REM fragil demais para carregar regra. Aqui fica so a chamada.
+REM
+REM Com MultipleInstances=IgnoreNew e teto de 25 min, a rodada longa apenas
+REM faz o gatilho seguinte ser ignorado: uma vez por hora a coleta pula um
+REM ciclo de 15 min. E o preco de ter projecao fresca, e e barato.
+REM
+REM -u obrigatorio: sem ele, se o passo for morto por tempo a saida fica no
+REM buffer e o log sai VAZIO, sem uma linha de diagnostico.
+REM ---------------------------------------------------------------------------
+python -u -X utf8 georisk_hidrologia.py --projetar --se-velha 1 --exportar dados\projecao_local.csv >> "%LOG%" 2>&1
+if errorlevel 1 echo AVISO: projecao falhou nesta rodada>> "%LOG%"
+
 echo OK>> "%LOG%"
 exit /b 0

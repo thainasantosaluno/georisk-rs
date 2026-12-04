@@ -3499,6 +3499,10 @@ if __name__ == "__main__":
     ap.add_argument("--listar", action="store_true", help="listar estações analisáveis")
     ap.add_argument("--projetar", action="store_true",
                     help="projetar todas as estações e gravar o cache do mapa")
+    ap.add_argument("--se-velha", type=float, metavar="HORAS", default=None,
+                    help="com --projetar, só recalcula se o cache tiver mais "
+                         "de HORAS; serve para a coleta agendada chamar sempre "
+                         "sem recalcular a cada 15 min")
     ap.add_argument("--calibrar", action="store_true",
                     help="medir o erro real contra o historico versionado de projecoes")
     ap.add_argument("--exportar", metavar="CSV",
@@ -3546,6 +3550,38 @@ if __name__ == "__main__":
         raise SystemExit(0)
 
     if args.projetar:
+        # PORTÃO DE IDADE, DECIDIDO AQUI E NÃO NO .CMD
+        #
+        # A coleta agendada roda a cada 15 min e a projeção leva ~10. Ela só
+        # deve recalcular quando o cache envelheceu. A primeira tentativa pôs
+        # essa decisão no `coletar.cmd`, com Python embutido e `if errorlevel`
+        # — e o bloco simplesmente não executou, sem erro e sem linha de log.
+        # Entre `%%` escapado, parênteses dentro de bloco e redirecionamento,
+        # o .cmd é frágil demais para carregar regra.
+        #
+        # Aqui a regra é testável e o .cmd volta a ser o que deve ser: uma
+        # sequência de chamadas, sem lógica.
+        if args.se_velha is not None:
+            try:
+                with _conectar(args.banco) as _con:
+                    _ult = _con.execute(
+                        "SELECT MAX(calculado_em) FROM projecao_cache"
+                    ).fetchone()[0]
+            except Exception:
+                _ult = None
+            if _ult:
+                try:
+                    _idade = (
+                        datetime.now()
+                        - datetime.strptime(str(_ult)[:19], "%Y-%m-%d %H:%M:%S")
+                    ).total_seconds() / 3600.0
+                except ValueError:
+                    _idade = None
+                if _idade is not None and _idade < args.se_velha:
+                    print(f"Projeção tem {_idade * 60:.0f} min, menos que o "
+                          f"limite de {args.se_velha:.0f} h. Nada a recalcular.")
+                    raise SystemExit(0)
+
         # Sem calibração não há selo de confiança, e num banco recém-montado
         # (runner, máquina nova) ela não existe. O arquivo versionado dá o
         # lastro; `so_se_vazia` garante que medição local, mais recente e mais
