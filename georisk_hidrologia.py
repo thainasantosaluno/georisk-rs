@@ -3337,6 +3337,99 @@ def confrontar_cheias_registradas(
     return pd.DataFrame(linhas)
 
 
+CAMINHO_CALIBRACAO_PADRAO = str(Path(__file__).with_name("dados") / "calibracao.csv")
+
+
+def exportar_calibracao(caminho: str = CAMINHO_CALIBRACAO_PADRAO,
+                        db_path: str = CAMINHO_BANCO_PADRAO) -> int:
+    """Grava a tabela de calibração como dado versionado.
+
+    POR QUE ELA PRECISA SER VERSIONADA
+    ----------------------------------
+    A calibração é conhecimento MEDIDO — quantos centímetros o sistema errou,
+    aqui, nas previsões que já venceram. É o que decide o selo de confiança.
+    E ela estava sendo redescoberta do zero a cada ambiente, por dois caminhos
+    que o runner do GitHub não tem:
+
+      `calibrar_contra_historico`  lê `git log` e `git show` sobre o histórico
+                                   de dados/projecao.csv. O checkout do runner
+                                   vem com profundidade 1. Alcançar o commit
+                                   mais antigo exigiria 652 de profundidade,
+                                   ou seja 153 MB a cada rodada de 15 min.
+
+      `calibrar_com_serie_historica`  lê `serie_historica`, 1,24 milhão de
+                                      registros de 2011 a 2026, que vive só no
+                                      banco local e não é versionada.
+
+    Resultado medido: localmente 131 linhas de calibração em 43 estações e 119
+    estações com selo; no CSV que o workflow publica, ZERO confiáveis. O mesmo
+    código, o mesmo dado de entrada, e selo nenhum — porque a medição não
+    viajava junto.
+
+    Exportar resolve pela raiz e ainda torna a precisão CUMULATIVA, que é o
+    comportamento que o projeto promete: cada rodada que mede mais acerto
+    deixa o número melhor para a próxima, em qualquer máquina.
+    """
+    destino = Path(caminho)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    with _conectar(db_path) as con:
+        linhas = con.execute(
+            "SELECT id_estacao, faixa, origem, n, mae_cm, mae_persist_cm, "
+            "skill, vies_cm, atualizado_em FROM calibracao_erro "
+            "ORDER BY id_estacao, faixa, origem"
+        ).fetchall()
+    if not linhas:
+        return 0
+    import csv as _csv
+    with destino.open("w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["id_estacao", "faixa", "origem", "n", "mae_cm",
+                    "mae_persist_cm", "skill", "vies_cm", "atualizado_em"])
+        w.writerows(linhas)
+    return len(linhas)
+
+
+def importar_calibracao(caminho: str = CAMINHO_CALIBRACAO_PADRAO,
+                        db_path: str = CAMINHO_BANCO_PADRAO,
+                        so_se_vazia: bool = True) -> int:
+    """Carrega a calibração versionada para o banco.
+
+    `so_se_vazia` por padrão: num banco que já mediu o próprio acerto, a
+    medição local é mais recente e mais específica que a do arquivo, e não
+    deve ser sobrescrita. O arquivo serve a quem não tem como medir — o
+    runner, uma máquina nova, uma clonagem limpa.
+    """
+    origem = Path(caminho)
+    if not origem.exists():
+        return 0
+    criar_schema_calibracao(db_path)
+    with _conectar(db_path) as con:
+        if so_se_vazia:
+            ja = con.execute("SELECT COUNT(*) FROM calibracao_erro").fetchone()[0]
+            if ja:
+                return 0
+        import csv as _csv
+        with origem.open(encoding="utf-8") as f:
+            linhas = [
+                (r["id_estacao"], r["faixa"], r["origem"],
+                 int(r["n"]) if r["n"] else None,
+                 float(r["mae_cm"]) if r["mae_cm"] else None,
+                 float(r["mae_persist_cm"]) if r["mae_persist_cm"] else None,
+                 float(r["skill"]) if r["skill"] else None,
+                 float(r["vies_cm"]) if r["vies_cm"] else None,
+                 r["atualizado_em"])
+                for r in _csv.DictReader(f)
+            ]
+        if not linhas:
+            return 0
+        con.executemany(
+            "INSERT OR REPLACE INTO calibracao_erro (id_estacao,faixa,origem,n,"
+            "mae_cm,mae_persist_cm,skill,vies_cm,atualizado_em) "
+            "VALUES (?,?,?,?,?,?,?,?,?)", linhas)
+        con.commit()
+    return len(linhas)
+
+
 def erro_medido(
     estacao_id: str, horas: float, db_path: str = CAMINHO_BANCO_PADRAO
 ) -> dict | None:
@@ -3443,9 +3536,23 @@ if __name__ == "__main__":
                       f"{r.skill:+8.3f}")
             pe = hist[hist.id_estacao != "GERAL"]
             print(f"  {pe.id_estacao.nunique()} estações com histórico calibrado.")
+
+        # A medição vai junto com o dado, versionada. Ver `exportar_calibracao`:
+        # sem isso o runner do GitHub publicava projeção com ZERO estações
+        # confiáveis, porque recalcular a calibração lá exige histórico de git
+        # (652 commits) e a série de 15 anos, que ele não tem.
+        linhas = exportar_calibracao()
+        print(f"\nCalibração exportada: {linhas} linhas em dados/calibracao.csv")
         raise SystemExit(0)
 
     if args.projetar:
+        # Sem calibração não há selo de confiança, e num banco recém-montado
+        # (runner, máquina nova) ela não existe. O arquivo versionado dá o
+        # lastro; `so_se_vazia` garante que medição local, mais recente e mais
+        # específica, nunca seja sobrescrita por ele.
+        herdadas = importar_calibracao(db_path=args.banco)
+        if herdadas:
+            print(f"Calibração herdada do arquivo versionado: {herdadas} linhas.")
         print("Projetando todas as estações analisáveis (~1,2 s cada)…")
         tabela = atualizar_projecoes(args.banco, cn_base=args.cn, verboso=True)
         contagem = tabela["classe"].value_counts()
