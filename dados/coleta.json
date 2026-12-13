@@ -1,8 +1,8 @@
 {
-  "gerado_em": "2026-12-13 07:09:02",
+  "gerado_em": "2026-12-13 23:00:37",
   "ultima_coleta": {
-    "iniciada_em": "2026-12-13 07:00:45",
-    "terminada_em": "2026-12-13 07:09:02",
+    "iniciada_em": "2026-12-13 22:53:11",
+    "terminada_em": "2026-12-13 23:00:37",
     "fontes": "SACE/SGB + ANA telemetria",
     "estacoes": 573,
     "erros": 8,
