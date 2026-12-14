@@ -565,14 +565,22 @@ with tab_mapa:
         # campo era o erro: a regra é da TELA, não de uma coluna.
         for coluna in ("nivel_cm", "cota_alerta_cm", "cota_inundacao_cm"):
             fluvio[coluna] = pd.to_numeric(fluvio[coluna], errors="coerce")
+        # O `st.dataframe` DESENHA EM CANVAS, e ali o vazio vira "None".
+        #
+        # Coagir a NaN nao bastou, e a conferencia pelo DOM nao enxergava o
+        # defeito: a tabela nao e HTML, e o Streamlit escreve "None" em cinza
+        # para o ausente. Quem formata a celula e o Styler, entao e nele que o
+        # simbolo do ausente tem de ser dito -- e o `format="%d"` sai, porque
+        # ele reintroduz a formatacao por coluna que ignora o `na_rep`.
         st.dataframe(
             fluvio[["rio", "nome", "nivel_cm", "cota_alerta_cm", "cota_inundacao_cm"]]
-            .sort_values("nome"),
+            .sort_values("nome")
+            .style.format(na_rep="—", precision=0),
             column_config={
                 "rio": "Rio", "nome": "Estação",
-                "nivel_cm": st.column_config.NumberColumn("Nível (cm)", format="%d"),
-                "cota_alerta_cm": st.column_config.NumberColumn("Alerta", format="%d"),
-                "cota_inundacao_cm": st.column_config.NumberColumn("Inundação", format="%d"),
+                "nivel_cm": st.column_config.NumberColumn("Nível (cm)"),
+                "cota_alerta_cm": st.column_config.NumberColumn("Alerta"),
+                "cota_inundacao_cm": st.column_config.NumberColumn("Inundação"),
             },
             hide_index=True, width='stretch', height=250,
         )
@@ -586,12 +594,13 @@ with tab_mapa:
             com_chuva[coluna] = pd.to_numeric(com_chuva[coluna], errors="coerce")
         st.dataframe(
             com_chuva[["nome", "chuva_1h", "chuva_24h", "chuva_72h"]]
-            .sort_values("chuva_24h", ascending=False),
+            .sort_values("chuva_24h", ascending=False)
+            .style.format(na_rep="—", precision=1),
             column_config={
                 "nome": "Estação",
-                "chuva_1h": st.column_config.NumberColumn("1h", format="%.1f"),
-                "chuva_24h": st.column_config.NumberColumn("24h", format="%.1f"),
-                "chuva_72h": st.column_config.NumberColumn("72h", format="%.1f"),
+                "chuva_1h": st.column_config.NumberColumn("1h"),
+                "chuva_24h": st.column_config.NumberColumn("24h"),
+                "chuva_72h": st.column_config.NumberColumn("72h"),
             },
             hide_index=True, width='stretch', height=230,
         )
@@ -1205,10 +1214,20 @@ with tab_hidro:
         # Abaixo de 1 % mostra uma decimal. É o mesmo princípio que já vale
         # para o resto do painel: o número exibido tem de sustentar o que
         # está escrito ao lado dele.
-        escoa_txt = (
-            texto(escoa, " %", 1) if escoa is not None and 0 < escoa < 1
-            else texto(escoa, " %", 0)
-        )
+        # Uma decimal nao bastava: um coeficiente de 0,04 % ainda sai "0,0 %"
+        # ao lado de milhoes de m3, e o leitor conclui que a conta nao fecha.
+        # Abaixo de 0,1 % o honesto e dizer que e menor que isso, nao fingir
+        # precisao que o arredondamento nao tem.
+        if escoa is None or pd.isna(escoa):
+            escoa_txt = "Sem dado"
+        elif escoa <= 0:
+            escoa_txt = "0 %"
+        elif escoa < 0.1:
+            escoa_txt = "menos de 0,1 %"
+        elif escoa < 1:
+            escoa_txt = texto(escoa, " %", 1)
+        else:
+            escoa_txt = texto(escoa, " %", 0)
         k2.caption(
             f"{leitura_solo} · desta chuva, "
             f"**{escoa_txt} vira enxurrada** "
@@ -1357,7 +1376,25 @@ with tab_hidro:
         # "errou 52 cm em 55 previsões passadas" é verificável — e é o que
         # permite decidir se a margem cabe na decisão que se vai tomar.
         medido = resultado.get("desempenho_medido")
-        if resultado["confiavel"] and medido:
+
+        # O SELO VERDE NAO PODE CONTRARIAR OS NUMEROS QUE ELE EXIBE.
+        #
+        # `confiavel` vem do SKILL, que pesa o erro ao quadrado; o texto do
+        # selo mostra o MAE. Quando os dois discordam -- 39 cm contra 36 cm
+        # da persistencia, com skill positivo -- a tela carimbava ✅ ao lado
+        # de um erro MAIOR que o de supor o nivel parado. Para quem le, isso
+        # e o painel se contradizendo, e com razao.
+        #
+        # O verde passa a exigir as duas coisas: skill positivo E erro medio
+        # menor que o da persistencia. Discordando, cai no aviso, que ja sabe
+        # explicar a discordancia entre as duas medidas.
+        bate_no_mae = bool(
+            medido
+            and medido.get("mae_cm") is not None
+            and medido.get("mae_persistencia_cm") is not None
+            and medido["mae_cm"] < medido["mae_persistencia_cm"]
+        )
+        if resultado["confiavel"] and medido and bate_no_mae:
             st.success(
                 f"**Erro medido de {medido['mae_cm']:.0f} cm** neste horizonte "
                 f"({medido['faixa']}), em {medido['n']} previsões passadas desta "
@@ -1372,7 +1409,11 @@ with tab_hidro:
                     f"Viés de {medido['vies_cm']:+.0f} cm: historicamente esta "
                     f"faixa **{lado}** o pico. Considere na margem."
                 )
-        elif resultado["confiavel"]:
+        elif resultado["confiavel"] and not medido:
+            # `and not medido` e essencial: sem isto, a estacao que o skill
+            # aprova mas cujo MAE perde da persistencia caia AQUI e voltava a
+            # receber o verde -- a mesma contradicao, uma linha abaixo. Este
+            # ramo e so para quem ainda nao tem medicao operacional propria.
             st.success(
                 f"Projeção com ganho real sobre a persistência até "
                 f"**{resultado['horizonte_util_horas']:.1f} h** à frente "
