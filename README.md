@@ -22,9 +22,16 @@ usado como gazetteer) e o que não é RS é descartado.
 
 ### Cotas de referência: só o SACE publica
 
-Das 59 estações analisáveis, **26 têm cota oficial e 33 não**. Dessas 33, cinco
-são barragens (UHE/PCH/CGH), que não têm cota de inundação por natureza — sobram
-**28 estações de rio sem limiar**, 21 delas da telemetria da ANA.
+Das **344 estações analisáveis**, 45 têm cota oficial e 299 não. Dessas 299, **159
+são barragens** (UHE/PCH/CGH/barramento), que não têm cota de inundação por
+natureza — sobram **140 estações de rio sem limiar**, 126 delas da telemetria da
+ANA.
+
+No cadastro inteiro são **48 estações com cota oficial**, contra 26 quando esta
+seção foi escrita. O ganho não veio da ANA: veio de recuperar estações do
+próprio SACE que o projeto descartava — a migração de servidor que congelou a
+série por 39 dias e, depois, a deduplicação que confundia réguas distintas com
+cópias da mesma. Ver "Integridade do cadastro".
 
 A ANA **tem** esses valores: o aplicativo dela emite alerta por cota de
 referência. Mas não os publica em interface aberta. Procurado em quatro vias,
@@ -872,6 +879,36 @@ velha, aparecendo no mapa como se fosse atual — eram 78.
 A limpeza tem guarda: só apaga órfãs da fonte que trouxe um número plausível de
 estações naquela rodada. Sem isso, a falha silenciosa do SACE em agosto teria
 apagado todas as estações dele.
+
+### O que identifica uma régua é o código, não o nome nem a distância
+
+A regra acima errou duas vezes, em direções opostas, antes de assentar.
+
+**Só distância comia estação real.** O raio de 200 m descartava as réguas
+"Montante", que o SACE publica de propósito como pontos de medição distintos:
+Bom Retiro do Sul Montante a 79 m da principal, Costa do Rio Cadeia Montante a
+69 m. Eram 38 ids descartados por rodada, 16 deles estação legítima.
+
+**Só nome deixou passar duplicata.** Exigir nome igual recuperou as "Montante",
+mas abriu o erro inverso: "Bom Retiro do Sul" e "Bom Retiro do Sul Montante"
+têm o **mesmo código ANA, 86881000** — é uma régua só, publicada nas páginas do
+Taquari e do Guaíba com rótulos diferentes. Medido no cadastro, quatro códigos
+apareciam em duas estações cada: `86881000`, `86160000`, `86895000`, `02851044`.
+
+O código oficial é a identidade da régua. Nome é rótulo de página, distância é
+heurística, e os dois erram. As que a correção recuperou têm código **próprio** —
+Morro Reuter `02951142`, Linha Colombo `86560000`, Costa do Rio Cadeia Montante
+`87230000` — e seguem entrando. Nome e distância ficaram como reserva, para
+quem não publica código.
+
+**E o desempate passou a olhar o frescor.** As duas cópias vêm de páginas
+diferentes e congelam em momentos diferentes: em 02/12 a página do Taquari
+parou de publicar Bom Retiro do Sul por 85 h enquanto a do Guaíba seguia viva.
+Com o critério antigo as duas empatavam em "tem série" e a regra seguinte —
+preferir a bacia específica — escolhia justamente a congelada. O painel exibia
+tarja de dado velho para uma estação cuja leitura de agora estava na outra
+cópia. Ordenar pelo último instante resolve: entre duas cópias da mesma régua,
+fica a que está publicando.
 
 Resultado: **551 estações, zero duplicatas, zero órfãs**.
 

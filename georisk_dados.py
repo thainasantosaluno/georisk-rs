@@ -1620,10 +1620,31 @@ def sincronizar(
         # presença da série é o sinal mais estável de qual cópia é a útil.
         serie = est.get("_serie_cota")
         tem_serie = serie is not None and len(serie) > 0
+
+        # DEPOIS DA PRESENÇA, O FRESCOR — e isto não é refinamento.
+        #
+        # As duas cópias da mesma estação vêm de páginas diferentes do SACE, e
+        # elas CONGELAM EM MOMENTOS DIFERENTES. Em 02/12 a página do Taquari
+        # parou de publicar Bom Retiro do Sul por 85 h enquanto a do Guaíba
+        # seguia viva. Com o desempate olhando só "tem série", as duas
+        # empatavam e o critério seguinte — preferir a página específica —
+        # escolhia justamente a congelada.
+        #
+        # O sistema então exibia tarja de dado velho para uma estação cuja
+        # leitura de agora estava ali ao lado, na outra cópia. Ordenar pelo
+        # último instante resolve: entre duas cópias da mesma régua, fica a
+        # que está publicando.
+        ultimo = ""
+        if tem_serie:
+            try:
+                ultimo = str(serie["datahora"].max())
+            except Exception:
+                ultimo = ""
+
         tem_nivel = est.get("nivel_cm") is not None
         tem_cota = est.get("cota_inundacao_cm") is not None
         especifica = "guaiba" not in str(est.get("id", ""))
-        return (tem_serie, tem_nivel, tem_cota, especifica)
+        return (tem_serie, ultimo, tem_nivel, tem_cota, especifica)
 
     # DEDUPLICAR SÓ O QUE TEM O MESMO NOME.
     #
@@ -1644,13 +1665,39 @@ def sincronizar(
     # estação que aparece em duas páginas de bacia — Muçum vinha em `taquari`
     # e em `guaiba`. Nesse caso o nome é idêntico, então exigir nome igual
     # mantém o que a regra resolvia e para de comer o que ela não devia.
+    # O CRITÉRIO É O CÓDIGO OFICIAL, e só depois nome e distância.
+    #
+    # Exigir nome igual corrigiu o excesso da regra antiga (ela comia as
+    # réguas "Montante", que são pontos de medição distintos), mas abriu o
+    # erro oposto: "Bom Retiro do Sul" e "Bom Retiro do Sul Montante" têm o
+    # MESMO código ANA, 86881000 — é uma só estação, publicada nas páginas do
+    # Taquari e do Guaíba com rótulos diferentes. Nomes diferentes, estação
+    # igual, e as duas entravam no banco.
+    #
+    # Medido no cadastro: 4 códigos aparecem em duas estações cada
+    # (86881000, 86160000, 86895000, 02851044). Já as que a correção anterior
+    # recuperou de verdade têm código PRÓPRIO — Morro Reuter 02951142, Linha
+    # Colombo 86560000, Costa do Rio Cadeia Montante 87230000 — e continuam
+    # entrando, como devem.
+    #
+    # O código oficial é a identidade da régua. Nome é rótulo de página e
+    # distância é heurística; os dois erram, em direções opostas. O par
+    # nome+distância fica como reserva para quem não publica código.
+    def _mesmo_codigo(a: dict, b: dict) -> bool:
+        ca, cb = _texto_padrao(a.get("codigo")), _texto_padrao(b.get("codigo"))
+        return bool(ca) and ca == cb
+
     def _mesmo_nome(a: dict, b: dict) -> bool:
         return _texto_padrao(a.get("nome")) == _texto_padrao(b.get("nome"))
 
+    def _e_duplicata(a: dict, b: dict) -> bool:
+        if _mesmo_codigo(a, b):
+            return True
+        return _muito_perto(a, b, graus=0.002) and _mesmo_nome(a, b)
+
     unicas: list[dict] = []
     for cand in sorted(sace, key=_peso, reverse=True):
-        if any(_muito_perto(cand, ja, graus=0.002) and _mesmo_nome(cand, ja)
-               for ja in unicas):
+        if any(_e_duplicata(cand, ja) for ja in unicas):
             continue
         unicas.append(cand)
     if len(unicas) < len(sace):
