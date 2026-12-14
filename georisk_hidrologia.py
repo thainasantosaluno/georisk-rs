@@ -2040,8 +2040,18 @@ def grafico_hietograma_hidrograma(
         height=520, hovermode="x unified", bargap=0.1,
         plot_bgcolor="#ffffff", paper_bgcolor="#ffffff",
         font=dict(color="#000000"),
-        legend=dict(orientation="h", y=1.12, x=0.0),
-        margin=dict(l=60, r=60, t=100, b=40),
+        # LEGENDA EMBAIXO, PARA NÃO DISPUTAR ESPAÇO COM O SUBTÍTULO.
+        #
+        # Ela ficava em y=1.12, acima da área do gráfico — a mesma faixa onde
+        # o título desenha sua segunda linha ("rio Taquari · Tc = 9,8 h ·
+        # projeção deslocada…"). Os dois se sobrepunham, e aumentar a margem
+        # só adia a colisão: o subtítulo tem comprimento variável, porque
+        # carrega o nome do rio e o Tc.
+        #
+        # Embaixo não há disputa: o eixo x não tem título (`title_text=""`),
+        # então a faixa inferior está livre por construção.
+        legend=dict(orientation="h", y=-0.18, x=0.0, yanchor="top"),
+        margin=dict(l=60, r=60, t=100, b=80),
     )
     fig.update_xaxes(showgrid=True, gridcolor="#eaeaea", title_text="")
     fig.update_yaxes(

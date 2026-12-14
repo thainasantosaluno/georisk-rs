@@ -553,6 +553,18 @@ with tab_mapa:
             not in ("none", "nan", "") else "Sem dado"
             for v in fluvio["rio"]
         ]
+        # E O MESMO VALE PARA AS COLUNAS NUMÉRICAS.
+        #
+        # A emenda acima resolveu só "Rio", e "Nível (cm)" seguiu exibindo
+        # "None" -- visto em Alegrete, que tem duas estações distintas
+        # (SACE 7675000 e ANA 76748978, códigos diferentes, as duas legítimas)
+        # e a da ANA sem leitura.
+        #
+        # `None` num campo de objeto chega ao Streamlit como texto; coagido a
+        # número vira NaN, que a tabela desenha em branco. Corrigir campo a
+        # campo era o erro: a regra é da TELA, não de uma coluna.
+        for coluna in ("nivel_cm", "cota_alerta_cm", "cota_inundacao_cm"):
+            fluvio[coluna] = pd.to_numeric(fluvio[coluna], errors="coerce")
         st.dataframe(
             fluvio[["rio", "nome", "nivel_cm", "cota_alerta_cm", "cota_inundacao_cm"]]
             .sort_values("nome"),
@@ -566,7 +578,12 @@ with tab_mapa:
         )
 
         st.subheader("🌧️ Acumulados de Chuva")
-        com_chuva = df_filtrado[df_filtrado["chuva_24h"].notna()]
+        com_chuva = df_filtrado[df_filtrado["chuva_24h"].notna()].copy()
+        # Mesma regra da tabela de cotas: `None` coagido a número vira NaN e a
+        # tabela desenha em branco. Aqui `chuva_1h` e `chuva_72h` podem faltar
+        # mesmo quando `chuva_24h` existe.
+        for coluna in ("chuva_1h", "chuva_24h", "chuva_72h"):
+            com_chuva[coluna] = pd.to_numeric(com_chuva[coluna], errors="coerce")
         st.dataframe(
             com_chuva[["nome", "chuva_1h", "chuva_24h", "chuva_72h"]]
             .sort_values("chuva_24h", ascending=False),
