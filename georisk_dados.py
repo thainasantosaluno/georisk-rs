@@ -389,7 +389,27 @@ RE_PONTOS_CHUVA = re.compile(r"const\s+pontosChuva\s*=\s*(\[.*?\]);", re.S)
 RE_NIVEL = re.compile(r"<h2[^>]*>\s*([\d.,]+)\s*Cota\s*\(cm\)\s*</h2>", re.I)
 RE_MEDICAO = re.compile(r"medi[çc][ãa]o:\s*<b>\s*([^<]+?)\s*</b>", re.I)
 RE_SITUACAO = re.compile(r"Situa[çc][ãa]o:\s*<span[^>]*>\s*</span>\s*([^<]+?)\s*<br", re.I)
-RE_RIO = re.compile(r"N[íi]vel do rio\s+(.+?)\s+e altura de chuva\s*-\s*(.+?)\s*<br", re.I)
+# NEM TODO CURSO D'AGUA E "RIO", E NEM TODO TITULO TEM A PARTE DA CHUVA.
+#
+# Esta regex exigia literalmente "Nivel do rio " seguido de "e altura de
+# chuva". O SACE usa pelo menos tres formatos, e dois ficavam de fora:
+#
+#   Nivel do Arroio Cavera e altura de chuva - Passo do Osorio
+#   Nivel do Rio Cai e altura DA chuva - Barca do Cai      <- "da", nao "de"
+#   Nivel do rio Taquari - Porto Mariante                  <- sem a chuva
+#
+# O efeito era silencioso: quando nao casava, o rio ficava nulo e so o
+# municipio era preenchido pelo fallback. Resultado, 29 das 70 estacoes do
+# SACE (41 %) apareciam no painel sem rio -- e nao por falta da fonte, que
+# publica o nome em todas elas, mas por falta de leitura nossa.
+#
+# `d[oa]s?` cobre do/da/dos/das; o trecho da chuva vira opcional; e o fim
+# aceita tag, quebra de linha ou fim de texto, porque nem todo titulo
+# termina em <br>.
+RE_RIO = re.compile(
+    r"N[íi]vel d[oa]s?\s+(.+?)(?:\s+e altura d[ae] chuva)?\s*-\s*(.+?)\s*(?:<|\r|\n|\Z)",
+    re.I,
+)
 # Fallback: em algumas estações a linha sai só como "... chuva - Nome<br".
 RE_LOCAL = re.compile(r"chuva\s*-\s*([^<]+?)\s*<br", re.I)
 
