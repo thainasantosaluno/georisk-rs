@@ -1678,6 +1678,39 @@ E muda o que o sistema promete: deixa de ser "quanto vai subir com o que já
 choveu" e passa a ser "quanto vai subir se a previsão se confirmar", com o
 envelope da previsão embutido.
 
+## As chuvas de dezembro/2026 — o viés inverteu de sinal
+
+Dez dias de chuva generalizada, com 246 postos registrando e média de 35,6 mm
+no dia de pico. Os rios responderam: Quaraí subiu **630 cm**, Dona Francisca
+374, Alegrete 292, Uruguaiana 214. E ainda assim **só Quaraí cruzou limiar
+oficial**, parando em Cota de Atenção, a 71 % da inundação. As bacias
+absorveram.
+
+Com as previsões desse período vencidas, a calibração foi de 131 para 184
+linhas — 276 a 375 pares por faixa, contra 102 a 255. O achado não é o volume,
+é o sinal:
+
+| Faixa | n | MAE | Persistência | Skill | **Viés** |
+|---|---|---|---|---|---|
+| 0‑3h | 276 | 16,1 cm | 15,4 cm | −0,022 | **+7,7 cm** |
+| 3‑6h | 195 | 23,9 cm | 20,1 cm | −0,838 | **+12,3 cm** |
+| 6‑12h | 219 | 39,2 cm | 35,7 cm | +0,142 | **+19,8 cm** |
+| 12‑24h | 336 | 60,2 cm | 53,7 cm | +0,055 | **+14,9 cm** |
+| 24‑96h | 375 | 52,8 cm | 48,9 cm | +0,152 | **+22,1 cm** |
+
+Até novembro o modelo **subestimava sistematicamente** — todos os erros
+negativos, captura de cerca de 30 % da subida real, e a conclusão de que 88 %
+da chuva causadora ainda não caíra no instante da decisão. Agora ele
+**superestima** de 8 a 22 cm, e o skill caiu nas faixas curtas.
+
+Não é contradição: é o outro lado do mesmo mecanismo. O modelo reage à chuva
+que vê, e dezembro teve muita chuva distribuída que **não virou cheia**. Onde
+novembro o pegava sem a causa na mão, dezembro o pegou com causa demais.
+
+A leitura prática para quem usa: o sistema **erra para os dois lados conforme o
+regime**, e o número do viés medido é o que diz para qual lado ele está errando
+agora. Por isso ele viaja no painel junto com a projeção, e não escondido.
+
 ## As seis limitações que permanecem
 
 Consolidadas ao fim do trabalho, cada uma com o número que a sustenta e a
