@@ -27,3 +27,15 @@ site/api/
 
 # Log da coleta local agendada (Agendador do Windows)
 coleta_local.log
+
+# Saida da projecao LOCAL. A coleta agendada grava este CSV a cada vez que o
+# portao de idade manda recalcular (ver `--se-velha` em georisk_hidrologia).
+#
+# Nao e versionado de proposito: quem versiona o snapshot de projecao e o
+# workflow, em dados/projecao.csv. Se as duas maquinas publicassem o mesmo
+# papel, disputariam a mesma referencia a cada rodada -- o mesmo motivo pelo
+# qual `coletar.cmd` nao faz commit.
+dados/projecao_local.csv
+
+# Logs de execucao avulsos (projecao rodada a mao, servidor do painel).
+*.log
