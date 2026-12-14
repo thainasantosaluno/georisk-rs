@@ -1170,8 +1170,12 @@ with tab_hidro:
         volume = balanco.get("volume_escoado_m3")
         k2.metric(
             "2 · Escoou",
+            # Separador de milhar BRASILEIRO. O `:,` do Python usa vírgula, e
+            # saía "79,361 m³" — que um leitor daqui lê como 79 vírgula 361,
+            # ou seja, quase quatro ordens de grandeza errado.
             "Sem dado" if volume is None or pd.isna(volume)
-            else (f"{volume / 1e6:.1f} milhões m³" if volume >= 1e6 else f"{volume:,.0f} m³"),
+            else (f"{volume / 1e6:.1f} milhões m³".replace(".", ",")
+                  if volume >= 1e6 else f"{volume:,.0f} m³".replace(",", ".")),
         )
         # Linguagem comum primeiro, sigla depois.
         #
@@ -1191,9 +1195,23 @@ with tab_hidro:
             leitura_solo = "solo úmido — absorve pouco"
         else:
             leitura_solo = "solo com capacidade de absorver"
+        # "0 %" AO LADO DE UM VOLUME POSITIVO PARECE ERRO, E NÃO É.
+        #
+        # O coeficiente saía arredondado a inteiro: uma chuva que gera 0,4 %
+        # de escoamento virava "0 %" na tela, ao lado de "79.361 m³" — e o
+        # leitor conclui, com razão, que os números não fecham. Eles fecham;
+        # o arredondamento é que escondia a casa que importa.
+        #
+        # Abaixo de 1 % mostra uma decimal. É o mesmo princípio que já vale
+        # para o resto do painel: o número exibido tem de sustentar o que
+        # está escrito ao lado dele.
+        escoa_txt = (
+            texto(escoa, " %", 1) if escoa is not None and 0 < escoa < 1
+            else texto(escoa, " %", 0)
+        )
         k2.caption(
             f"{leitura_solo} · desta chuva, "
-            f"**{texto(escoa, ' %', 0)} vira enxurrada** "
+            f"**{escoa_txt} vira enxurrada** "
             f"(saturação {texto(saturacao, ' %', 0)}, "
             f"CN {texto(resultado.get('cn_base'), '', 1)})"
         )
