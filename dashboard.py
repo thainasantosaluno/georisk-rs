@@ -1264,6 +1264,36 @@ with tab_hidro:
                 f"tempo — medido pela própria série das estações, não estimado."
             )
 
+        # --- A ESTIMATIVA QUE NÃO DEPENDE DE CHUVA FUTURA
+        #
+        # A projeção pela chuva tem um teto medido e que não é do método: no
+        # instante da decisão só 12 % da chuva que vai causar a cheia já caiu.
+        # Esta não tem esse problema — a água que vai passar aqui dentro da
+        # janela de viagem JÁ ESTÁ MEDIDA rio acima.
+        #
+        # Aparece separada e com o skill junto porque é outra conta, com outro
+        # alcance. Juntar as duas num número só esconderia justamente o que faz
+        # esta valer: o horizonte dela é curto, mas é observado.
+        prop = resultado.get("propagacao")
+        if prop:
+            st.success(
+                f"**Pelo nível já medido rio acima: {prop['cota_projetada_cm']:.0f} cm "
+                f"em {prop['horas_a_frente']:.0f} h** "
+                f"({prop['variacao_cm']:+.0f} cm sobre agora), vindo de "
+                f"**{prop['montante']}**.\n\n"
+                f"Esta estimativa não depende de chuva que ainda não caiu — a água "
+                f"já passou por lá. Medida em {prop['n_validacao']} previsões de "
+                f"validação: errou {prop['mae_cm']:.0f} cm contra "
+                f"{prop['mae_persistencia_cm']:.0f} cm de supor o nível parado "
+                f"(**skill {prop['skill']:+.2f}**).",
+                icon="💧",
+            )
+            st.caption(
+                "Vale só dentro da janela de viagem. Passado esse tempo, volta a "
+                "faltar a chuva que ainda não caiu — e aí a leitura é a projeção "
+                "acima, com as ressalvas dela."
+            )
+
         # --- Confiabilidade em destaque: é o que decide se dá para usar
         # O selo agora carrega o número medido. "Confiável" sozinho é opinião;
         # "errou 52 cm em 55 previsões passadas" é verificável — e é o que

@@ -1773,6 +1773,155 @@ def treinar_modelo_agrupado(
     )
 
 
+# Abaixo deste tempo de viagem a propagação não compra nada: prever 30 min à
+# frente é quase persistência, e o portão de skill rejeitaria de qualquer modo.
+LAG_MINIMO_PROPAGACAO_H = 1.0
+
+
+def projetar_por_propagacao(
+    estacao_id: str, db_path: str = CAMINHO_BANCO_PADRAO, dias: int = 150
+) -> dict | None:
+    """Projeta pelo nível que JÁ FOI MEDIDO rio acima — o futuro observável.
+
+    POR QUE ESTE CAMINHO EXISTE
+    ---------------------------
+    A projeção pela chuva bate num limite que foi medido e não é do método: no
+    instante da decisão, apenas **12 % da chuva** que vai causar a cheia já
+    caiu. Os outros 88 % ainda estão no céu, e nenhum modelo chuva-nível
+    inventa o que não existe no sistema observado.
+
+    A propagação não tem esse problema. A água que vai passar aqui daqui a
+    11 h, em Porto Mauá, **já está sendo medida agora** na régua de montante.
+    Não é previsão: é dado observado em trânsito, e o tempo de viagem é o
+    resultado mais validado do projeto — Muçum→Estrela dá 7,0 h medido direto
+    contra 7,0 h somando os trechos.
+
+    O QUE A VALIDAÇÃO MOSTROU
+    -------------------------
+    Walk-forward, prevendo ΔH no horizonte do lag medido de cada dupla, em 23
+    estações com montante:
+
+        skill positivo em 14 (61 %), mediano +0,253, melhor +0,718
+        captura mediana das subidas: 63 %
+
+        Passo São Borja   lag  8,8 h   r 0,982   skill +0,718
+        Porto Mauá        lag 11,0 h   r 0,919   skill +0,676
+        Porto Lucena      lag  7,2 h   r 0,940   skill +0,671
+        Santa Tereza      lag  2,2 h   r 0,913   skill +0,643
+
+    Contra os ~30 % de captura do caminho pela chuva, com skill negativo em
+    várias faixas. E o padrão é fisicamente coerente: **quanto maior o lag,
+    melhor o skill** — mais futuro já está observado.
+
+    O QUE ELE NÃO RESOLVE
+    ---------------------
+    O horizonte é o tempo de viagem, e só. Passada essa janela, volta a faltar
+    a chuva que ainda não caiu. Isto não substitui previsão de precipitação:
+    cobre o trecho em que ela é desnecessária.
+
+    Devolve `None` quando não há montante utilizável ou quando o ajuste não
+    bate a persistência — o portão é medido, nunca presumido.
+    """
+    try:
+        montantes = descobrir_montante(estacao_id, db_path)
+    except Exception:
+        return None
+    if not montantes:
+        return None
+
+    melhor = max(montantes, key=lambda m: m.get("correlacao") or 0.0)
+    lag_h = float(melhor.get("lag_horas") or 0.0)
+    if lag_h < LAG_MINIMO_PROPAGACAO_H:
+        return None
+    serie_up = melhor.get("_serie")
+    if serie_up is None or len(serie_up) == 0:
+        return None
+
+    alvo = carregar_series_alinhadas(estacao_id, db_path, dias=dias)
+    if alvo.empty or "cota_cm" not in alvo or alvo["cota_cm"].isna().all():
+        return None
+    cota = alvo["cota_cm"].interpolate(limit=8)
+    up = pd.Series(serie_up).reindex(alvo.index).interpolate(limit=8)
+    if up.isna().all():
+        return None
+
+    passos = max(1, int(round(lag_h * PASSOS_POR_HORA)))
+    d = pd.DataFrame(index=alvo.index)
+    d["up_nivel"] = up
+    d["up_sobe3"] = up.diff(3 * PASSOS_POR_HORA)
+    d["up_sobe6"] = up.diff(6 * PASSOS_POR_HORA)
+    d["meu_nivel"] = cota
+    d["meu_sobe3"] = cota.diff(3 * PASSOS_POR_HORA)
+    colunas = ["up_nivel", "up_sobe3", "up_sobe6", "meu_nivel", "meu_sobe3"]
+
+    treino = d.copy()
+    treino["_alvo"] = cota.shift(-passos) - cota
+    treino = treino.dropna()
+    if len(treino) < 400:
+        return None
+
+    X = treino[colunas].to_numpy(dtype=float)
+    y = treino["_alvo"].to_numpy(dtype=float)
+
+    # --- Walk-forward: cada bloco previsto treinando só com o passado dele.
+    n_blocos, tam = 5, len(y) // 5
+    prev, real = [], []
+    for i in range(1, n_blocos):
+        fim_tr = tam * i
+        fim_va = fim_tr + tam if i < n_blocos - 1 else len(y)
+        Xt, yt, Xv, yv = X[:fim_tr], y[:fim_tr], X[fim_tr:fim_va], y[fim_tr:fim_va]
+        if len(yt) < 200 or len(yv) < 20:
+            continue
+        mu, sd = Xt.mean(axis=0), Xt.std(axis=0)
+        sd[sd == 0] = 1.0
+        montar = lambda B: np.column_stack([np.ones(len(B)), (B - mu) / sd])
+        try:
+            beta_v = _minimos_quadrados_regularizados(montar(Xt), yt)
+        except np.linalg.LinAlgError:
+            return None
+        prev.extend(montar(Xv) @ beta_v)
+        real.extend(yv)
+
+    if len(real) < 100:
+        return None
+    prev_a, real_a = np.array(prev), np.array(real)
+    mae = float(np.abs(prev_a - real_a).mean())
+    mae_persist = float(np.abs(real_a).mean())     # persistência: ΔH = 0
+    if mae_persist <= 0:
+        return None
+    skill = 1.0 - mae / mae_persist
+    if skill <= 0:
+        return None                                 # não bate não fazer nada
+
+    # --- Ajuste final em todo o período, e previsão do instante atual.
+    mu, sd = X.mean(axis=0), X.std(axis=0)
+    sd[sd == 0] = 1.0
+    montar = lambda B: np.column_stack([np.ones(len(B)), (B - mu) / sd])
+    try:
+        beta = _minimos_quadrados_regularizados(montar(X), y)
+    except np.linalg.LinAlgError:
+        return None
+
+    agora = d[colunas].dropna()
+    if agora.empty:
+        return None
+    x_agora = agora.iloc[-1].to_numpy(dtype=float).reshape(1, -1)
+    delta = float((montar(x_agora) @ beta)[0])
+    cota_agora = float(cota.dropna().iloc[-1])
+
+    return {
+        "cota_projetada_cm": round(cota_agora + delta, 1),
+        "variacao_cm": round(delta, 1),
+        "horas_a_frente": round(lag_h, 2),
+        "montante": melhor.get("nome"),
+        "correlacao_montante": melhor.get("correlacao"),
+        "skill": round(skill, 3),
+        "mae_cm": round(mae, 1),
+        "mae_persistencia_cm": round(mae_persist, 1),
+        "n_validacao": len(real_a),
+    }
+
+
 def projetar_com_agrupado(
     estacao_id: str,
     modelo: ModeloAgrupado,
@@ -2626,6 +2775,26 @@ def estimar_tempo_e_impacto_inundacao(
     # que ESTA estação cometeu NESTE horizonte em previsões passadas, e o selo
     # só fica de pé se lá atrás ela de fato bateu a persistência. Sem medição
     # suficiente, o selo cai — silêncio é melhor que carimbo sem lastro.
+    # PROPAGAÇÃO DE MONTANTE — a estimativa que não depende de chuva futura.
+    #
+    # Entra como estimativa PRÓPRIA, ao lado da projeção pela chuva, e não no
+    # lugar dela. São contas de naturezas diferentes e com alcances
+    # diferentes: a da chuva tenta ver além do tempo de viagem e esbarra nos
+    # 88 % de chuva que ainda não caiu; esta cobre exatamente a janela em que
+    # a resposta já está medida rio acima, e para aí.
+    #
+    # Ficar ao lado, e não por cima, é deliberado. O bloco do modelo agrupado
+    # reconstrói série, limiares e tendência de forma acoplada; trocar a
+    # projeção por baixo dele produziria tela incoerente — o defeito que
+    # custou três correções nesta mesma base. Quando a propagação acumular
+    # histórico medido como as outras, ela assume por medição, não por aposta.
+    #
+    # Vem com o skill walk-forward junto, sempre: sem ele é só mais um número.
+    try:
+        resposta["propagacao"] = projetar_por_propagacao(estacao_id, db_path)
+    except Exception:
+        resposta["propagacao"] = None
+
     horizonte_selo = resposta.get("horizonte_util_horas") or tempo.tc_horas or 6.0
     medido = erro_medido(estacao_id, float(horizonte_selo), db_path)
     resposta["desempenho_medido"] = medido
