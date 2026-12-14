@@ -401,7 +401,13 @@ def exibir_boletim_modal(row: pd.Series) -> None:
     if figura is None:
         st.info("Ainda sem série histórica no banco para esta estação.")
     else:
-        st.plotly_chart(figura, width='stretch')
+        # theme=None: sem isso o Streamlit REESCREVE as cores do Plotly com o
+        # tema do app. O gráfico declara fundo branco e fonte preta de
+        # propósito, e o tema escuro passava por cima deixando título e
+        # legenda sem contraste -- a ponto de a legenda precisar ser descrita
+        # por fora, no texto da figura. Com theme=None o que o gráfico define
+        # é o que aparece.
+        st.plotly_chart(figura, width='stretch', theme=None)
 
     serie_cota = carregar_serie(row["id"], "cota")
     serie_chuva = carregar_serie(row["id"], "chuva")
@@ -529,7 +535,24 @@ with tab_mapa:
 
     with col_tab:
         st.subheader("📊 Cotas do Rio")
-        fluvio = df_filtrado[df_filtrado["tipo"] == "FLUVIOMETRICA"]
+        fluvio = df_filtrado[df_filtrado["tipo"] == "FLUVIOMETRICA"].copy()
+        # "None" NA TELA É DEFEITO, NÃO INFORMAÇÃO.
+        #
+        # A fonte não publica o rio para 73 das 572 estações — 29 das 70 do
+        # SACE, 41 % delas. O valor ausente chegava cru à tabela e aparecia
+        # como "None", que não é português, não é "Sem dado" e faz a coluna
+        # inteira parecer quebrada.
+        #
+        # A regra do projeto já é esta e está no cabeçalho do painel: onde a
+        # fonte não publica, aparece "Sem dado". Faltava aplicá-la aqui.
+        fluvio["rio"] = (
+            fluvio["rio"].astype("object").where(fluvio["rio"].notna(), None)
+        )
+        fluvio["rio"] = [
+            (str(v).strip() or "Sem dado") if v is not None and str(v).strip().lower()
+            not in ("none", "nan", "") else "Sem dado"
+            for v in fluvio["rio"]
+        ]
         st.dataframe(
             fluvio[["rio", "nome", "nivel_cm", "cota_alerta_cm", "cota_inundacao_cm"]]
             .sort_values("nome"),
@@ -1429,7 +1452,10 @@ with tab_hidro:
             _projecao_series(resultado),
             resultado["tc_horas"],
         )
-        st.plotly_chart(figura, width='stretch', key=f"hidro_{estacao_id}")
+        # theme=None pelo mesmo motivo do outro gráfico: o tema do Streamlit
+        # sobrescrevia as cores declaradas e apagava título e legenda.
+        st.plotly_chart(figura, width='stretch', key=f"hidro_{estacao_id}",
+                        theme=None)
 
         # --- Balanço volumétrico e detalhamento
         col_bal, col_proj = st.columns(2)
