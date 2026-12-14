@@ -401,6 +401,12 @@ SENTINELA = 9999.0
 # rodada que derrubou o banco de 552 para 285 trouxe 55 % da ANA.
 PROPORCAO_MINIMA_PURGA = 0.80
 
+# Acima disto, a leitura de um pluviômetro não sustenta mais um acumulado "das
+# últimas 24 h". Ver `reconciliar_acumulados`. É o mesmo valor que o módulo
+# hidrológico usa para decidir que a âncora da projeção está velha
+# (`IDADE_MAXIMA_ANCORA_HORAS`): a regra de frescor do projeto é uma só.
+IDADE_MAXIMA_LEITURA_HORAS = 6.0
+
 
 def _re_cota(rotulo: str) -> re.Pattern:
     """O SACE alterna 'Cota de Atenção' e 'Cota de atenção' entre páginas."""
@@ -723,6 +729,43 @@ def reconciliar_acumulados(db_path: str | None = None) -> int:
                 t_fim = datetime.strptime(str(fim)[:19], "%Y-%m-%d %H:%M:%S")
             except ValueError:
                 continue
+
+            # ACUMULADO DE PLUVIOMETRO PARADO NAO EXISTE.
+            #
+            # A janela das 24 h era contada a partir da ULTIMA LEITURA DA
+            # ESTACAO, nao de agora. Para uma regua que publica, da no mesmo.
+            # Para uma parada, injeta o acumulado antigo dela como se fosse
+            # atual -- e o painel exibia isso no destaque "Maior Chuva 24h".
+            #
+            # Encontrado assim: a tela marcava 385,2 mm, de "Uhe Sao Jose
+            # Riacho Fundo". Os 385,2 sao reais e somam 47 leituras legitimas,
+            # mas todas de 11/12: a estacao esta parada ha 61 h. Medido no
+            # cadastro, 63 das 315 estacoes com chuva estavam nessa situacao,
+            # algumas paradas ha mais de 1.800 h.
+            #
+            # "Chuva nas ultimas 24 h" nao esta definido para quem nao
+            # reportou nas ultimas 24 h. Zerar seria pior -- confundiria "nao
+            # choveu" com "nao mediu". Fica NULO, e o painel ja sabe exibir
+            # "Sem dado".
+            #
+            # O limite e o mesmo IDADE_MAXIMA_ANCORA_HORAS que a projecao usa
+            # para decidir se a ancora esta velha: a regra de frescor do
+            # projeto e uma so.
+            idade_h = (datetime.now() - t_fim).total_seconds() / 3600.0
+            if idade_h > IDADE_MAXIMA_LEITURA_HORAS:
+                novos = {f"chuva_{h}h": None for h in (1, 24, 72)}
+                atual = con.execute(
+                    "SELECT chuva_1h, chuva_24h, chuva_72h FROM estacao WHERE id = ?",
+                    (eid,)
+                ).fetchone()
+                if atual and any(v is not None for v in atual):
+                    con.execute(
+                        "UPDATE estacao SET chuva_1h = NULL, chuva_24h = NULL, "
+                        "chuva_72h = NULL WHERE id = ?", (eid,)
+                    )
+                    corrigidas += 1
+                continue
+
             novos = {}
             for h in (1, 24, 72):
                 corte = (t_fim - timedelta(hours=h)).strftime("%Y-%m-%d %H:%M:%S")

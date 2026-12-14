@@ -368,7 +368,7 @@ em 1.397 cm com envelope de 1.256 a 1.537 cm (±140 cm).
 **Limiares fixos** — as três cotas oficiais de atenção, alerta e inundação,
 independentes da projeção.
 
-Resultado: as 44 estações com cota oficial passam a ter as três cores —
+Resultado: as estações com cota oficial passam a ter as três cores —
 **nenhuma fica sem cobertura**.
 
 Duas medidas foram necessárias para isso ser usável. As faixas brutas davam
