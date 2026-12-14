@@ -44,7 +44,17 @@ jobs:
     # (~1,2 s cada). Somado, estourava o job -- e como projetar era o ultimo
     # passo, era sempre ele que morria. Cada passo pesado ganhou teto proprio
     # abaixo, para que um nao consuma o orcamento do outro.
-    timeout-minutes: 60
+    #
+    # 120 porque a rodada agora SEGUE COLETANDO por ate 50 min depois do
+    # fluxo normal (ver o passo "Seguir coletando dentro desta rodada"), e
+    # isso somado aos passos pesados passa de 60. O teto por passo continua
+    # sendo o que protege cada etapa; este aqui e so o limite do conjunto.
+    #
+    # Rodadas nao se acumulam: com `cancel-in-progress: false` o GitHub mantem
+    # no maximo uma em execucao e uma pendente, descartando as pendentes mais
+    # antigas. A rodada longa so faz a seguinte esperar, que e o desejado --
+    # e assim a cobertura fica continua mesmo com o cron atrasando.
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v4
@@ -210,6 +220,73 @@ jobs:
               sleep $((tentativa * 5))
             done
           fi
+
+      - name: Seguir coletando dentro desta rodada (15 em 15 min)
+        # A CADENCIA NAO PODE DEPENDER DO COMPUTADOR DO PESQUISADOR.
+        #
+        # A coleta tinha duas pernas e so uma entregava 15 min de verdade: o
+        # Agendador do Windows, que exige a maquina ligada. Desligada ela, a
+        # cadencia caia para a do GitHub -- medido neste repositorio, ~1 h
+        # irregular, porque cron de alta frequencia em repositorio publico e
+        # despriorizado e e o primeiro a ser descartado sob carga.
+        #
+        # Pedir `*/15` nao resolve: ja esta pedido, e o GitHub entrega ~1 h.
+        # O que resolve e parar de depender da FREQUENCIA do agendador e
+        # passar a usar a DURACAO de uma rodada: um job pode correr por horas,
+        # entao a propria rodada coleta de novo a cada 15 min ate fechar a
+        # janela. Se o cron atrasar, a rodada anterior ainda esta cobrindo.
+        #
+        # Repositorio publico tem minutos de Actions ilimitados, entao o custo
+        # e zero. `concurrency: cancel-in-progress: false` ja garante que uma
+        # rodada nova espera a anterior em vez de mata-la.
+        #
+        # A coleta aqui e sempre LEVE (--sem-arquivo): o arquivo mensal e a
+        # projecao ja rodaram acima, uma vez, e nao precisam repetir.
+        continue-on-error: true
+        timeout-minutes: 70
+        run: |
+          set +e
+          INICIO=$(date +%s)
+          JANELA=$((50 * 60))     # cobre a hora sem empurrar a rodada seguinte
+          CICLO=$((15 * 60))
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          n=0
+          while true; do
+            DECORRIDO=$(( $(date +%s) - INICIO ))
+            RESTA=$(( JANELA - DECORRIDO ))
+            if [ "$RESTA" -lt "$CICLO" ]; then
+              echo "Janela fechada apos $n coleta(s) extra(s)."
+              break
+            fi
+            echo "--- aguardando $CICLO s para a proxima coleta ---"
+            sleep "$CICLO"
+            n=$((n + 1))
+            echo "=== coleta extra $n ($(date -u '+%H:%M UTC')) ==="
+
+            python georisk_dados.py --exportar --sem-arquivo || \
+              echo "AVISO: coleta extra $n falhou, seguindo"
+            python -u georisk_grade.py --coletar --horas 48 --limite 48 || \
+              echo "AVISO: grade indisponivel na coleta extra $n"
+
+            git add dados/
+            if git diff --staged --quiet; then
+              echo "nada mudou nesta coleta extra"
+              continue
+            fi
+            git commit -m "dados: coleta automática $(date -u '+%Y-%m-%d %H:%M UTC')"
+            for tentativa in 1 2 3; do
+              if git push; then
+                echo "publicado na tentativa $tentativa"; break
+              fi
+              echo "push rejeitado, rebaseando (tentativa $tentativa)"
+              git pull --rebase --autostash origin main || true
+              sleep $((tentativa * 5))
+            done
+          done
+          exit 0
 
       - name: Conferir se a rodada pesada entregou projecao
         # EXISTE PARA QUE A FALHA APAREÇA.

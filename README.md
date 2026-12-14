@@ -156,8 +156,28 @@ Pedir 15 min ainda valeu — a média caiu de 155 para ~60 min — mas não entr
 
 | Perna | Cadência real | Depende de | Papel |
 |---|---|---|---|
-| **Agendador do Windows** (`coletar.cmd`) | **15 min firmes** | o computador ligado | mantém o banco local fresco para o painel |
-| **GitHub Actions** | ~1 h, irregular | nada ligado | versiona o snapshot e roda calibração e projeção |
+| **Agendador do Windows** (`coletar.cmd`) | **15 min firmes** | o computador ligado | mantém o banco local fresco para o painel, e projeta quando a projeção passa de 1 h |
+| **GitHub Actions** | **15 min**, dentro da rodada | nada ligado | versiona o snapshot e roda calibração e projeção |
+
+### Como o GitHub passou a entregar 15 min
+
+A cadência não podia depender de a máquina do pesquisador estar ligada — com o
+computador desligado, sobrava a perna do GitHub e ela entregava ~1 h irregular.
+
+Pedir `*/15` não resolve: já está pedido, e o GitHub entrega ~1 h. O que resolve
+é **parar de depender da frequência do agendador e passar a usar a duração de
+uma rodada**. Um job pode correr por horas, então a própria rodada coleta de
+novo a cada 15 min até fechar uma janela de 50 minutos — três coletas extras,
+aos 15, 30 e 45 min, somadas à inicial.
+
+Se o cron atrasar, a rodada anterior ainda está cobrindo. Repositório público
+tem minutos de Actions ilimitados, então o custo é zero. E rodadas não se
+acumulam: com `cancel-in-progress: false` o GitHub mantém no máximo uma em
+execução e uma pendente, descartando as pendentes mais antigas — a rodada longa
+só faz a seguinte esperar, que é exatamente o desejado.
+
+As coletas extras são sempre **leves** (`--sem-arquivo`): o arquivo mensal, a
+calibração e a projeção já rodaram uma vez no início da rodada e não repetem.
 
 A tarefa local **não faz commit nem push**, de propósito: se as duas pernas
 publicassem, disputariam a mesma referência — que já foi a causa das falhas
