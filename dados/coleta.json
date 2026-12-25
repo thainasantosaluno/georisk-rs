@@ -1,17 +1,17 @@
 {
-  "gerado_em": "2026-12-25 17:39:39",
+  "gerado_em": "2026-12-25 21:59:46",
   "ultima_coleta": {
-    "iniciada_em": "2026-12-25 17:32:21",
-    "terminada_em": "2026-12-25 17:39:39",
+    "iniciada_em": "2026-12-25 21:52:24",
+    "terminada_em": "2026-12-25 21:59:46",
     "fontes": "SACE/SGB + ANA telemetria",
     "estacoes": 573,
     "erros": 8,
-    "detalhe": "chuva implausivel descartada: SACE_guaiba_24 | chuva implausivel descartada: SACE_guaiba_13 | chuva implausivel descartada: SACE_guaiba_11 | chuva implausivel descartada: SACE_guaiba_55 | chuva implausivel descartada: SACE_uruguai_66 | chuva implausivel descartada: SACE_uruguai_62 | chuva implausivel descartada: SACE_uruguai_72 | ANA: 373 de 601 atualizadas nesta rodada (orçamento de 420s); o restante entra na frente da fila na próxima"
+    "detalhe": "chuva implausivel descartada: SACE_guaiba_24 | chuva implausivel descartada: SACE_guaiba_13 | chuva implausivel descartada: SACE_guaiba_11 | chuva implausivel descartada: SACE_guaiba_55 | chuva implausivel descartada: SACE_uruguai_66 | chuva implausivel descartada: SACE_uruguai_62 | chuva implausivel descartada: SACE_uruguai_72 | ANA: 350 de 601 atualizadas nesta rodada (orçamento de 420s); o restante entra na frente da fila na próxima"
   },
   "total_estacoes": 573,
   "em_inundacao": 1,
-  "em_alerta": 1,
-  "em_atencao": 3,
+  "em_alerta": 0,
+  "em_atencao": 5,
   "fontes": [
     "SACE/SGB-CPRM",
     "ANA/Telemetria"
